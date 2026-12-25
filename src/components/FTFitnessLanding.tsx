@@ -144,7 +144,7 @@ function BrandLogo({ name, logoUrl }: { name: string; logoUrl: string }) {
           className="h-9 w-auto object-contain"
         />
       ) : (
-        <div className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center font-bold text-xs tracking-tighter transition-transform duration-300 group-hover:scale-105">
+        <div className="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center font-bold text-xs tracking-tighter transition-transform duration-300 group-hover:scale-105">
           FT
         </div>
       )}

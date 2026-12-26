@@ -4,13 +4,18 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
+  Award,
   Check,
   CreditCard,
   Download,
   Dumbbell,
+  Eye,
+  EyeOff,
+  Globe,
   HelpCircle,
   Image as ImageIcon,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -21,6 +26,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Star,
   Trash2,
   Upload,
@@ -29,8 +35,8 @@ import {
 } from "lucide-react";
 import { GoogleIcon } from "@/components/Icons";
 import {
-  DEFAULT_ADMIN_PIN,
   DEFAULT_GYM_DATA,
+  DEFAULT_STRONG_ADMIN_PASSWORD,
   GalleryPhoto,
   GymSiteData,
   LeadItem,
@@ -38,16 +44,21 @@ import {
   TransformationItem,
   compressImageFile,
   createWhatsAppLink,
+  evaluatePasswordStrength,
+  hashPassword,
   loadGymData,
   resetGymData,
   saveGymData,
   subscribeGymData,
+  verifyAdminPassword,
 } from "@/lib/gymStore";
 
 type TabId =
   | "dashboard"
   | "leads"
   | "site"
+  | "sponsor"
+  | "online"
   | "coach"
   | "results"
   | "plans"
@@ -55,19 +66,31 @@ type TabId =
   | "gallery"
   | "reels"
   | "faq"
-  | "reviews";
+  | "reviews"
+  | "security";
 
-const SESSION_KEY = "ft_admin_v3";
+const SESSION_KEY = "ft_admin_v4_unlocked";
 
 export default function AdminPage() {
   const [unlocked, setUnlocked] = useState(false);
-  const [pin, setPin] = useState("");
-  const [pinErr, setPinErr] = useState("");
+  const [pwInput, setPwInput] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [loginErr, setLoginErr] = useState("");
+  const [attempts, setAttempts] = useState(0);
+  const [lockUntil, setLockUntil] = useState<number>(0);
+
   const [tab, setTab] = useState<TabId>("dashboard");
   const [data, setData] = useState<GymSiteData>(DEFAULT_GYM_DATA);
   const [toast, setToast] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+
+  // Password changer state
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confPw, setConfPw] = useState("");
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [pwChangeMsg, setPwChangeMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setData(loadGymData());
@@ -87,7 +110,7 @@ export default function AdminPage() {
     notify(
       saveGymData(next)
         ? msg
-        : "Storage full — delete an old uploaded image or use a URL."
+        : "Storage full — delete a large uploaded image or use a URL."
     );
   };
 
@@ -98,6 +121,72 @@ export default function AdminPage() {
     } catch {
       notify("Could not process image.");
     }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const now = Date.now();
+    if (lockUntil > now) {
+      const secs = Math.ceil((lockUntil - now) / 1000);
+      setLoginErr(`Too many attempts. Wait ${secs}s before trying again.`);
+      return;
+    }
+
+    const ok = await verifyAdminPassword(
+      pwInput.trim(),
+      data.config.adminPasswordHash
+    );
+    if (ok) {
+      window.sessionStorage.setItem(SESSION_KEY, "1");
+      setUnlocked(true);
+      setLoginErr("");
+      setAttempts(0);
+    } else {
+      const nextAttempts = attempts + 1;
+      setAttempts(nextAttempts);
+      if (nextAttempts >= 5) {
+        setLockUntil(Date.now() + 30_000);
+        setAttempts(0);
+        setLoginErr("Locked for 30 seconds after 5 incorrect attempts.");
+      } else {
+        setLoginErr(
+          `Incorrect password (${5 - nextAttempts} attempts left before 30s lock).`
+        );
+      }
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwChangeMsg(null);
+    const curValid = await verifyAdminPassword(
+      curPw.trim(),
+      data.config.adminPasswordHash
+    );
+    if (!curValid) {
+      setPwChangeMsg("Current password is incorrect.");
+      return;
+    }
+    const strength = evaluatePasswordStrength(newPw);
+    if (!strength.isStrong) {
+      setPwChangeMsg(
+        "Use a stronger password: 8+ chars with uppercase, lowercase, number, and symbol."
+      );
+      return;
+    }
+    if (newPw !== confPw) {
+      setPwChangeMsg("New passwords do not match.");
+      return;
+    }
+    const newHash = await hashPassword(newPw.trim());
+    commit(
+      { ...data, config: { ...data.config, adminPasswordHash: newHash } },
+      "Admin password updated securely!"
+    );
+    setCurPw("");
+    setNewPw("");
+    setConfPw("");
+    setPwChangeMsg("Password updated! Use the new password on next login.");
   };
 
   const handleGoogleSync = async () => {
@@ -141,18 +230,8 @@ export default function AdminPage() {
     }
   };
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (pin.trim() === DEFAULT_ADMIN_PIN) {
-      window.sessionStorage.setItem(SESSION_KEY, "1");
-      setUnlocked(true);
-      setPinErr("");
-    } else {
-      setPinErr(`Wrong PIN. Demo PIN is "${DEFAULT_ADMIN_PIN}"`);
-    }
-  };
-
   const newLeads = data.leads.filter((l) => l.status === "New").length;
+  const strength = evaluatePasswordStrength(newPw);
 
   if (!unlocked) {
     return (
@@ -167,19 +246,33 @@ export default function AdminPage() {
                 {data.config.name}
               </h1>
               <p className="text-[10px] uppercase tracking-[0.22em] text-zinc-400">
-                Owner Admin Console
+                Protected Owner Console
               </p>
             </div>
           </div>
+
           <form onSubmit={handleLogin} className="space-y-4">
-            <input
-              type="password"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Password (demo: admin123)"
-              className="w-full rounded-2xl bg-[#070707] border border-white/20 px-4 py-3 text-sm outline-none focus:border-white"
-            />
-            {pinErr && <p className="text-xs text-red-400">{pinErr}</p>}
+            <div className="relative">
+              <input
+                type={showPw ? "text" : "password"}
+                value={pwInput}
+                onChange={(e) => setPwInput(e.target.value)}
+                placeholder="Enter strong admin password"
+                className="w-full rounded-2xl bg-[#070707] border border-white/20 pl-4 pr-11 py-3.5 text-sm outline-none focus:border-white"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((s) => !s)}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                {showPw ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+            {loginErr && <p className="text-xs text-red-400">{loginErr}</p>}
             <button
               type="submit"
               className="w-full rounded-full py-3.5 bg-white text-black text-xs font-bold uppercase tracking-[0.2em] cursor-pointer hover:bg-zinc-200 inline-flex items-center justify-center gap-2"
@@ -187,10 +280,18 @@ export default function AdminPage() {
               <Lock className="w-4 h-4" /> Unlock Admin
             </button>
           </form>
-          <div className="mt-6 flex justify-between text-xs text-zinc-500">
-            <span>Demo PIN: {DEFAULT_ADMIN_PIN}</span>
-            <Link href="/" className="text-zinc-300 hover:text-white">
-              ← Live Site
+
+          <div className="mt-6 pt-4 border-t border-white/10 flex flex-col gap-2 text-xs text-zinc-500">
+            {!data.config.adminPasswordHash && (
+              <p className="text-[11px] text-zinc-400">
+                Default demo password:{" "}
+                <code className="text-white">
+                  {DEFAULT_STRONG_ADMIN_PASSWORD}
+                </code>
+              </p>
+            )}
+            <Link href="/" className="text-zinc-300 hover:text-white self-end">
+              ← Back to Live Site
             </Link>
           </div>
         </div>
@@ -198,20 +299,27 @@ export default function AdminPage() {
     );
   }
 
-  const tabs: { id: TabId; label: string; icon: React.ReactNode; badge?: number }[] =
-    [
-      { id: "dashboard", label: "Overview", icon: <LayoutDashboard className="w-4 h-4" /> },
-      { id: "leads", label: "Leads", icon: <Inbox className="w-4 h-4" />, badge: newLeads || undefined },
-      { id: "site", label: "Site & Logo", icon: <Settings className="w-4 h-4" /> },
-      { id: "coach", label: "Coach (3 Cards)", icon: <User className="w-4 h-4" /> },
-      { id: "results", label: "Before / After", icon: <Users className="w-4 h-4" /> },
-      { id: "plans", label: "Plans & Prices", icon: <CreditCard className="w-4 h-4" /> },
-      { id: "programs", label: "Programs", icon: <Dumbbell className="w-4 h-4" /> },
-      { id: "gallery", label: "Gallery", icon: <ImageIcon className="w-4 h-4" /> },
-      { id: "reels", label: "Video Reels", icon: <Play className="w-4 h-4" /> },
-      { id: "faq", label: "FAQs", icon: <HelpCircle className="w-4 h-4" /> },
-      { id: "reviews", label: "Reviews", icon: <Star className="w-4 h-4" /> },
-    ];
+  const tabs: {
+    id: TabId;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }[] = [
+    { id: "dashboard", label: "Overview", icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: "leads", label: "Leads", icon: <Inbox className="w-4 h-4" />, badge: newLeads || undefined },
+    { id: "online", label: "Online Training", icon: <Globe className="w-4 h-4" /> },
+    { id: "sponsor", label: "Sponsor", icon: <Award className="w-4 h-4" /> },
+    { id: "site", label: "Site & Logo", icon: <Settings className="w-4 h-4" /> },
+    { id: "coach", label: "Coach (3 Cards)", icon: <User className="w-4 h-4" /> },
+    { id: "results", label: "Before / After", icon: <Users className="w-4 h-4" /> },
+    { id: "plans", label: "Plans & Prices", icon: <CreditCard className="w-4 h-4" /> },
+    { id: "programs", label: "Programs", icon: <Dumbbell className="w-4 h-4" /> },
+    { id: "gallery", label: "Gallery", icon: <ImageIcon className="w-4 h-4" /> },
+    { id: "reels", label: "Video Reels", icon: <Play className="w-4 h-4" /> },
+    { id: "faq", label: "FAQs", icon: <HelpCircle className="w-4 h-4" /> },
+    { id: "reviews", label: "Reviews", icon: <Star className="w-4 h-4" /> },
+    { id: "security", label: "Password", icon: <KeyRound className="w-4 h-4" /> },
+  ];
 
   return (
     <div className="min-h-screen bg-[#070707] text-white flex flex-col lg:flex-row">
@@ -221,8 +329,7 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* Sidebar */}
-      <aside className="lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-[#101010] border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between z-40">
+      <aside className="lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-[#101010] border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between z-40 overflow-y-auto">
         <div>
           <div className="p-4 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -248,7 +355,7 @@ export default function AdminPage() {
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs whitespace-nowrap transition-colors cursor-pointer ${
                   tab === t.id
                     ? "bg-white text-black font-bold"
                     : "text-zinc-400 hover:text-white hover:bg-white/5"
@@ -293,7 +400,6 @@ export default function AdminPage() {
         </div>
       </aside>
 
-      {/* Main Editor */}
       <main className="flex-1 lg:ml-64 p-5 sm:p-8 max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
           <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-bold">
@@ -342,7 +448,11 @@ export default function AdminPage() {
             {[
               { l: "Total Leads", v: data.leads.length },
               { l: "New Leads", v: newLeads },
-              { l: "Subscribers", v: data.subscribers.length },
+              {
+                l: "Online Leads",
+                v: data.leads.filter((l) => l.trainingType === "Online Coaching")
+                  .length,
+              },
               { l: "Rating", v: `${data.config.overallRating.toFixed(1)} ★` },
             ].map((s) => (
               <div
@@ -369,12 +479,28 @@ export default function AdminPage() {
                 className="rounded-2xl bg-[#121212] border border-white/12 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div>
-                  <p className="font-bold text-lg">{lead.name}</p>
-                  <p className="text-xs text-zinc-400">
-                    {lead.phone} · {lead.goal} · {lead.batch} Batch
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-bold text-lg">{lead.name}</p>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-[0.14em] rounded-full px-2.5 py-0.5 ${
+                        lead.trainingType === "Online Coaching"
+                          ? "bg-white text-black"
+                          : "border border-white/25 text-zinc-300"
+                      }`}
+                    >
+                      {lead.trainingType || "In-Gym"}
+                    </span>
+                    {lead.city && (
+                      <span className="text-[10px] text-zinc-400">
+                        · {lead.city}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    {lead.phone} · {lead.goal} · {lead.batch}
                   </p>
                   {lead.message && (
-                    <p className="text-xs text-zinc-300 mt-1 italic">
+                    <p className="text-xs text-zinc-300 mt-1.5 italic">
                       &ldquo;{lead.message}&rdquo;
                     </p>
                   )}
@@ -387,7 +513,10 @@ export default function AdminPage() {
                         ...data,
                         leads: data.leads.map((l) =>
                           l.id === lead.id
-                            ? { ...l, status: e.target.value as LeadItem["status"] }
+                            ? {
+                                ...l,
+                                status: e.target.value as LeadItem["status"],
+                              }
                             : l
                         ),
                       })
@@ -401,7 +530,7 @@ export default function AdminPage() {
                   <a
                     href={createWhatsAppLink(
                       lead.phone.length === 10 ? `91${lead.phone}` : lead.phone,
-                      `Hi ${lead.name}! This is ${data.config.name} Nagpur about your ${lead.batch} Free Trial for ${lead.goal}.`
+                      `Hi ${lead.name}! This is ${data.config.name} regarding your ${lead.trainingType || "In-Gym"} inquiry for ${lead.goal}.`
                     )}
                     target="_blank"
                     rel="noreferrer"
@@ -423,6 +552,342 @@ export default function AdminPage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* ONLINE TRAINING EDITOR */}
+        {tab === "online" && (
+          <div className="space-y-5">
+            <div className="rounded-2xl bg-[#121212] border border-white/12 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold">Show Online Training Section</h3>
+                <button
+                  onClick={() =>
+                    commit({
+                      ...data,
+                      onlineTraining: {
+                        ...data.onlineTraining,
+                        enabled: !data.onlineTraining.enabled,
+                      },
+                    })
+                  }
+                  className={`rounded-full px-4 py-1.5 text-xs font-bold cursor-pointer ${
+                    data.onlineTraining.enabled
+                      ? "bg-white text-black"
+                      : "bg-zinc-800 text-zinc-400"
+                  }`}
+                >
+                  {data.onlineTraining.enabled ? "ON" : "OFF"}
+                </button>
+              </div>
+              <input
+                value={data.onlineTraining.headline}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    onlineTraining: {
+                      ...data.onlineTraining,
+                      headline: e.target.value,
+                    },
+                  })
+                }
+                className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-sm font-bold"
+              />
+              <textarea
+                rows={2}
+                value={data.onlineTraining.subheadline}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    onlineTraining: {
+                      ...data.onlineTraining,
+                      subheadline: e.target.value,
+                    },
+                  })
+                }
+                className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs"
+              />
+              <input
+                value={data.onlineTraining.trustLine}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    onlineTraining: {
+                      ...data.onlineTraining,
+                      trustLine: e.target.value,
+                    },
+                  })
+                }
+                className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs"
+              />
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              {data.onlineTraining.packages.map((pkg, i) => (
+                <div
+                  key={pkg.id}
+                  className="rounded-2xl bg-[#121212] border border-white/12 p-5 space-y-3"
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={pkg.name}
+                      onChange={(e) => {
+                        const packages = [...data.onlineTraining.packages];
+                        packages[i] = { ...pkg, name: e.target.value };
+                        setData({
+                          ...data,
+                          onlineTraining: { ...data.onlineTraining, packages },
+                        });
+                      }}
+                      className="rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs font-bold"
+                    />
+                    <input
+                      value={pkg.price}
+                      onChange={(e) => {
+                        const packages = [...data.onlineTraining.packages];
+                        packages[i] = { ...pkg, price: e.target.value };
+                        setData({
+                          ...data,
+                          onlineTraining: { ...data.onlineTraining, packages },
+                        });
+                      }}
+                      className="rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs font-bold"
+                    />
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={pkg.features.join("\n")}
+                    onChange={(e) => {
+                      const packages = [...data.onlineTraining.packages];
+                      packages[i] = {
+                        ...pkg,
+                        features: e.target.value.split("\n"),
+                      };
+                      setData({
+                        ...data,
+                        onlineTraining: { ...data.onlineTraining, packages },
+                      });
+                    }}
+                    className="w-full rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={() => commit(data, "Online training updated!")}
+              className="rounded-full bg-white text-black px-7 py-3 text-xs font-bold uppercase tracking-[0.18em] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" /> Save Online Training
+            </button>
+          </div>
+        )}
+
+        {/* SPONSOR EDITOR */}
+        {tab === "sponsor" && (
+          <div className="space-y-5">
+            <div className="rounded-2xl bg-[#121212] border border-white/12 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold">Official Sponsor Spotlight</h3>
+                  <p className="text-xs text-zinc-400">
+                    Powerstorm Nutrition banner &amp; member discount code.
+                  </p>
+                </div>
+                <button
+                  onClick={() =>
+                    commit({
+                      ...data,
+                      sponsor: {
+                        ...data.sponsor,
+                        enabled: !data.sponsor.enabled,
+                      },
+                    })
+                  }
+                  className={`rounded-full px-4 py-1.5 text-xs font-bold cursor-pointer ${
+                    data.sponsor.enabled
+                      ? "bg-white text-black"
+                      : "bg-zinc-800 text-zinc-400"
+                  }`}
+                >
+                  {data.sponsor.enabled ? "ON" : "OFF"}
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  value={data.sponsor.name}
+                  onChange={(e) =>
+                    setData({
+                      ...data,
+                      sponsor: { ...data.sponsor, name: e.target.value },
+                    })
+                  }
+                  placeholder="Sponsor Name"
+                  className="rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-sm font-bold"
+                />
+                <input
+                  value={data.sponsor.offerCode}
+                  onChange={(e) =>
+                    setData({
+                      ...data,
+                      sponsor: { ...data.sponsor, offerCode: e.target.value },
+                    })
+                  }
+                  placeholder="Coupon / Member Code"
+                  className="rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-sm font-bold"
+                />
+                <input
+                  value={data.sponsor.badge}
+                  onChange={(e) =>
+                    setData({
+                      ...data,
+                      sponsor: { ...data.sponsor, badge: e.target.value },
+                    })
+                  }
+                  placeholder="Badge Label"
+                  className="rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs"
+                />
+                <label className="rounded-xl border border-white/20 px-3.5 py-2.5 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:bg-white hover:text-black">
+                  <Upload className="w-3.5 h-3.5" /> Upload Sponsor Logo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f)
+                        uploadImg(f, (logoUrl) =>
+                          commit({
+                            ...data,
+                            sponsor: { ...data.sponsor, logoUrl },
+                          })
+                        );
+                    }}
+                  />
+                </label>
+              </div>
+              <textarea
+                rows={2}
+                value={data.sponsor.tagline}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    sponsor: { ...data.sponsor, tagline: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs"
+              />
+              <input
+                value={data.sponsor.offerText}
+                onChange={(e) =>
+                  setData({
+                    ...data,
+                    sponsor: { ...data.sponsor, offerText: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs"
+              />
+            </div>
+
+            <button
+              onClick={() => commit(data, "Sponsor details saved!")}
+              className="rounded-full bg-white text-black px-7 py-3 text-xs font-bold uppercase tracking-[0.18em] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" /> Save Sponsor
+            </button>
+          </div>
+        )}
+
+        {/* SECURITY & CHANGE PASSWORD */}
+        {tab === "security" && (
+          <div className="max-w-lg space-y-5">
+            <div className="rounded-2xl bg-[#121212] border border-white/12 p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <ShieldCheck className="w-6 h-6 text-white" />
+                <div>
+                  <h3 className="font-bold">Change Owner Admin Password</h3>
+                  <p className="text-xs text-zinc-400">
+                    Password is hashed before saving—never stored in plain text.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleChangePassword} className="space-y-3">
+                <input
+                  type="password"
+                  required
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  placeholder="Current Password"
+                  className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-3 text-sm outline-none focus:border-white"
+                />
+                <div className="relative">
+                  <input
+                    type={showNewPw ? "text" : "password"}
+                    required
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="New Strong Password"
+                    className="w-full rounded-xl bg-[#070707] border border-white/15 pl-3.5 pr-10 py-3 text-sm outline-none focus:border-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPw((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400"
+                  >
+                    {showNewPw ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                {newPw && (
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between text-zinc-400">
+                      <span>Strength:</span>
+                      <span className="font-bold text-white">
+                        {strength.label}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full bg-white transition-all"
+                        style={{ width: `${(strength.score / 5) * 100}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Include 8+ chars, uppercase, lowercase, number &amp;
+                      symbol.
+                    </p>
+                  </div>
+                )}
+
+                <input
+                  type="password"
+                  required
+                  value={confPw}
+                  onChange={(e) => setConfPw(e.target.value)}
+                  placeholder="Confirm New Password"
+                  className="w-full rounded-xl bg-[#070707] border border-white/15 px-3.5 py-3 text-sm outline-none focus:border-white"
+                />
+
+                {pwChangeMsg && (
+                  <p className="text-xs text-zinc-200 bg-white/5 border border-white/10 p-3 rounded-xl">
+                    {pwChangeMsg}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full rounded-full bg-white text-black py-3 text-xs font-bold uppercase tracking-[0.16em] cursor-pointer hover:bg-zinc-200"
+                >
+                  Update Admin Password
+                </button>
+              </form>
+            </div>
           </div>
         )}
 
@@ -471,7 +936,7 @@ export default function AdminPage() {
             <div className="rounded-2xl bg-[#121212] border border-white/12 p-6 grid sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-2">
-                  Custom Gym Logo (Upload PNG or use /images/logo.png)
+                  Custom Gym Logo (/images/logo.png or upload)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -482,7 +947,6 @@ export default function AdminPage() {
                         config: { ...data.config, logoUrl: e.target.value },
                       })
                     }
-                    placeholder="/images/logo.png or leave empty for FT monogram"
                     className="flex-1 rounded-xl bg-[#070707] border border-white/15 px-3.5 py-2.5 text-xs outline-none"
                   />
                   <label className="rounded-xl bg-white text-black px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
@@ -547,12 +1011,12 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* COACH (1 TRAINER × 3 CARDS) */}
+        {/* COACH */}
         {tab === "coach" && (
           <div className="space-y-5">
             <div className="rounded-2xl bg-[#121212] border border-white/12 p-5">
               <label className="block text-[10px] uppercase tracking-[0.2em] text-zinc-400 mb-1.5">
-                Trainer Name (Displayed across all 3 swipable cards)
+                Trainer Name
               </label>
               <input
                 value={data.trainerName}
@@ -631,7 +1095,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* BEFORE / AFTER TRANSFORMATIONS */}
+        {/* TRANSFORMATIONS */}
         {tab === "results" && (
           <div className="space-y-5">
             <button
@@ -783,7 +1247,6 @@ export default function AdminPage() {
                       plans[i] = { ...plan, tag: e.target.value };
                       setData({ ...data, plans });
                     }}
-                    placeholder="Tag"
                     className="w-full rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs"
                   />
                   <div className="grid grid-cols-2 gap-2">
@@ -794,7 +1257,6 @@ export default function AdminPage() {
                         plans[i] = { ...plan, monthlyPrice: e.target.value };
                         setData({ ...data, plans });
                       }}
-                      placeholder="Short-Term ₹"
                       className="rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs font-bold"
                     />
                     <input
@@ -804,7 +1266,6 @@ export default function AdminPage() {
                         plans[i] = { ...plan, yearlyPrice: e.target.value };
                         setData({ ...data, plans });
                       }}
-                      placeholder="Long-Term ₹"
                       className="rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs font-bold"
                     />
                   </div>
@@ -1056,7 +1517,6 @@ export default function AdminPage() {
                       videoReels[i] = { ...r, videoUrl: e.target.value };
                       setData({ ...data, videoReels });
                     }}
-                    placeholder="Instagram Reel / YouTube link"
                     className="w-full rounded-xl bg-[#070707] border border-white/15 px-3 py-2 text-xs"
                   />
                 </div>
@@ -1140,7 +1600,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* REVIEWS + GOOGLE API SYNC */}
+        {/* REVIEWS */}
         {tab === "reviews" && (
           <div className="space-y-5">
             <div className="rounded-2xl bg-[#121212] border border-white/15 p-5 space-y-3">

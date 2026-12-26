@@ -5,17 +5,12 @@ import Lenis from "lenis";
 
 export default function SmoothScroll() {
   useEffect(() => {
-    const prefersReduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
-    ).matches;
-    if (prefersReduced) return;
-
     const lenis = new Lenis({
-      duration: 1.35, // Heavy, weighted Framer-like inertia
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      lerp: 0.065, // Heavy damped deceleration when you stop scrolling
+      duration: 1.65,
       smoothWheel: true,
-      wheelMultiplier: 0.9,
-      touchMultiplier: 1.4,
+      wheelMultiplier: 0.85,
+      touchMultiplier: 1.25,
     });
 
     let rafId = 0;
@@ -25,20 +20,19 @@ export default function SmoothScroll() {
     };
     rafId = requestAnimationFrame(raf);
 
-    // Smoothly intercept in-page anchor links (#plans, #trial, etc.)
     const handleAnchorClick = (e: MouseEvent) => {
       const target = (e.target as HTMLElement)?.closest("a[href^='#']");
       if (!target) return;
       const href = target.getAttribute("href");
       if (!href || href === "#") {
         e.preventDefault();
-        lenis.scrollTo(0, { duration: 1.4 });
+        lenis.scrollTo(0, { duration: 1.5 });
         return;
       }
       const el = document.querySelector(href);
       if (el instanceof HTMLElement) {
         e.preventDefault();
-        lenis.scrollTo(el, { offset: -20, duration: 1.3 });
+        lenis.scrollTo(el, { offset: -16, duration: 1.45 });
       }
     };
     document.addEventListener("click", handleAnchorClick);

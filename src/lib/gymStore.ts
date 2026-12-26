@@ -88,12 +88,45 @@ export interface ReviewItem {
   verified: boolean;
 }
 
+export interface OnlinePackage {
+  id: string;
+  name: string;
+  duration: string;
+  price: string;
+  badge: string;
+  featured: boolean;
+  features: string[];
+}
+
+export interface OnlineTrainingData {
+  enabled: boolean;
+  headline: string;
+  subheadline: string;
+  trustLine: string;
+  steps: { num: string; title: string; detail: string }[];
+  trustPoints: string[];
+  packages: OnlinePackage[];
+}
+
+export interface SponsorData {
+  enabled: boolean;
+  name: string;
+  badge: string;
+  tagline: string;
+  offerCode: string;
+  offerText: string;
+  logoUrl: string;
+  websiteUrl: string;
+}
+
 export interface LeadItem {
   id: string;
   name: string;
   phone: string;
+  trainingType: "In-Gym" | "Online Coaching";
+  city: string;
   goal: string;
-  batch: "Morning" | "Evening";
+  batch: "Morning" | "Evening" | "Flexible (Online)";
   message: string;
   status: "New" | "Contacted" | "Joined";
   createdAt: string;
@@ -102,7 +135,7 @@ export interface LeadItem {
 export interface GymSiteData {
   config: {
     name: string;
-    logoUrl: string; // Optional: "/images/logo.png" or uploaded data URL
+    logoUrl: string;
     shortLocation: string;
     fullAddress: string;
     whatsappNumber: string;
@@ -127,8 +160,11 @@ export interface GymSiteData {
     overallRating: number;
     totalReviewCount: number;
     googlePlaceId: string;
+    adminPasswordHash: string;
     timings: TimingItem[];
   };
+  sponsor: SponsorData;
+  onlineTraining: OnlineTrainingData;
   trainerName: string;
   trainerCards: TrainerCard[];
   stats: StatItem[];
@@ -144,14 +180,80 @@ export interface GymSiteData {
   subscribers: string[];
 }
 
-export const DEFAULT_ADMIN_PIN = "admin123";
-const STORAGE_KEY = "ft_fitness_cms_v3";
-const UPDATE_EVENT = "ft-fitness-cms-v3-updated";
+export const DEFAULT_STRONG_ADMIN_PASSWORD = "FT@Nagpur#2026!";
+const STORAGE_KEY = "ft_fitness_cms_v4";
+const UPDATE_EVENT = "ft-fitness-cms-v4-updated";
+
+/**
+ * Deterministic salted hash — uses Web Crypto SHA-256 on HTTPS/localhost
+ * with a pure-JS fallback for plain HTTP LAN testing.
+ */
+export async function hashPassword(password: string): Promise<string> {
+  const salted = `ft-nagpur-salt::${password}`;
+  if (
+    typeof window !== "undefined" &&
+    window.crypto &&
+    window.crypto.subtle
+  ) {
+    try {
+      const buf = new TextEncoder().encode(salted);
+      const digest = await window.crypto.subtle.digest("SHA-256", buf);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    } catch {
+      // fall through to deterministic fallback
+    }
+  }
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < salted.length; i++) {
+    const ch = salted.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `fb-${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16)}`;
+}
+
+export async function verifyAdminPassword(
+  input: string,
+  storedHash: string
+): Promise<boolean> {
+  const targetHash =
+    storedHash && storedHash.length > 0
+      ? storedHash
+      : await hashPassword(DEFAULT_STRONG_ADMIN_PASSWORD);
+  const candidate = await hashPassword(input);
+  return candidate === targetHash;
+}
+
+export function evaluatePasswordStrength(pw: string) {
+  const rules = {
+    length: pw.length >= 8,
+    upper: /[A-Z]/.test(pw),
+    lower: /[a-z]/.test(pw),
+    number: /[0-9]/.test(pw),
+    special: /[^A-Za-z0-9]/.test(pw),
+  };
+  const score = Object.values(rules).filter(Boolean).length;
+  return {
+    rules,
+    score,
+    isStrong: score >= 4 && rules.length,
+    label: score <= 2 ? "Weak" : score <= 4 ? "Medium" : "Strong",
+  };
+}
 
 export const DEFAULT_GYM_DATA: GymSiteData = {
   config: {
     name: "FT FITNESS",
-    logoUrl: "/images/logo.png", // Drop your file at public/images/logo.png and set "/images/logo.png" here or upload in /admin
+    logoUrl: "/images/logo.png",
     shortLocation: "Borgaon Road, Nagpur",
     fullAddress:
       "Near Dinshaw Factory Gate 2, Borgaon Road, Nagpur, Maharashtra 440013",
@@ -173,33 +275,116 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
     heroLine2: "Healthier.",
     heroLine3: "You.",
     heroSubtitle:
-      "Train at Nagpur's sleek dark-monochrome gym near Dinshaw Factory Gate 2, Borgaon Road. Strength, calisthenics, fat loss & personal coaching under one roof.",
+      "Train in person at Nagpur's sleek dark-monochrome gym on Borgaon Road — or join 1-on-1 Online Coaching from anywhere in India.",
     heroImage:
-      "https://images.unsplash.com/photo-1517836357463-d25dfeac3438?auto=format&fit=crop&w=1800&q=85",
+     "/images/hero.jpeg",
     editorialImage:
       "https://images.unsplash.com/photo-1571902943202-507ec2618e8f?auto=format&fit=crop&w=1600&q=80",
     faqImage:
-      "https://images.unsplash.com/photo-1537289150563-b7f10eee353b?auto=format&fit=crop&w=1200&q=80",
+      "https://images.unsplash.com/photo-1526405098960-78ccf7a1dbd6?auto=format&fit=crop&w=1200&q=80",
     promoEnabled: false,
     promoText:
-      "LIMITED BATCH OFFER: Book a Free Trial this week & unlock founding-member pricing →",
+      "LIMITED BATCH OFFER: Book a Free Trial or Online Discovery Call this week →",
     overallRating: 5.0,
     totalReviewCount: 4,
     googlePlaceId: "",
+    adminPasswordHash: "",
     timings: [
       { label: "Morning Session", time: "5:30 AM – 11:00 AM" },
       { label: "Evening Session", time: "4:30 PM – 10:00 PM" },
       { label: "Sunday", time: "Closed / Recovery Day" },
     ],
   },
-  // Single Gym Trainer displayed with 3 swipable/stackable photo cards!
+  sponsor: {
+    enabled: true,
+    name: "Powerstorm Nutrition",
+    badge: "Official Supplement Partner",
+    
+    tagline:
+      "100% authentic, lab-tested whey, creatine & sports nutrition powering FT Fitness athletes and online clients.",
+    offerCode: "FTPOWER",
+    offerText:
+      "Verified batch authenticity · Ask at reception or on WhatsApp for member pricing.",
+    logoUrl: "/images/powerstorm-logo.png",
+    websiteUrl: "https://powerstorm.in/",
+  },
+  onlineTraining: {
+    enabled: true,
+    headline: "Train With Our Head Coach From Anywhere.",
+    subheadline:
+      "No generic AI PDFs. Get a real human coach from FT Fitness Nagpur designing your weekly workouts, Indian home-food macros, and lifting form checks on WhatsApp.",
+    trustLine:
+      "Backed by our real physical gym on Borgaon Road, Nagpur — talk face-to-face on video before you pay.",
+    steps: [
+      {
+        num: "01",
+        title: "Free 15-Min Video Assessment",
+        detail:
+          "Discuss your lifestyle, injuries, schedule, and whether you train at a local gym or at home.",
+      },
+      {
+        num: "02",
+        title: "Custom Plan + Indian Diet",
+        detail:
+          "Get workouts built around your exact equipment plus practical meals using real ghar-ka-khana (roti, dal, paneer, eggs, chicken).",
+      },
+      {
+        num: "03",
+        title: "Weekly Form Review Videos",
+        detail:
+          "Send clips of your squats, push-ups, or lifts on WhatsApp—our coach sends back exact posture & tempo fixes.",
+      },
+      {
+        num: "04",
+        title: "Sunday Check-Ins & Adjustments",
+        detail:
+          "We track weight, measurements, and strength numbers every week and update your calories or split as your body adapts.",
+      },
+    ],
+    trustPoints: [
+      "Real coach from FT Fitness Nagpur (never automated bots)",
+      "100% practical Indian meals—no expensive imported ingredients",
+      "Works for Gym Equipment OR Home Bodyweight setups",
+      "Free 15-min video call first so you trust the plan before starting",
+    ],
+    packages: [
+      {
+        id: "on-1",
+        name: "Monthly Online",
+        duration: "4 Weeks",
+        price: "₹2,999",
+        badge: "STARTER",
+        featured: false,
+        features: [
+          "Customized Gym or Home Workout Split",
+          "Personalized Indian Diet & Macro Guide",
+          "Weekly WhatsApp Form Check Reviews",
+          "Direct Coach Chat Support",
+        ],
+      },
+      {
+        id: "on-2",
+        name: "90-Day Transformation",
+        duration: "12 Weeks",
+        price: "₹7,499",
+        badge: "MOST CHOSEN",
+        featured: true,
+        features: [
+          "Everything in Monthly Online Plan",
+          "Bi-Weekly Video Progress Calls",
+          "Supplement Guidance (Powerstorm Nutrition)",
+          "Full Habit, Travel & Plateau Adjustments",
+        ],
+      },
+    ],
+  },
   trainerName: "FT Head Coach",
   trainerCards: [
     {
       id: "t1",
       title: "Your Head Coach",
       role: "Founder & Strength Coach · FT Fitness",
-      bio: "Focused on clean lifting mechanics, sustainable fat loss, and helping every member in Nagpur build genuine confidence on the floor—from Day-1 beginners to serious athletes.",
+      bio: "Focused on clean lifting mechanics, sustainable fat loss, and helping both in-gym Nagpur members and online coaching clients across India build lasting results.",
       image:
         "https://images.unsplash.com/photo-1526405098960-78ccf7a1dbd6?auto=format&fit=crop&w=1000&q=80",
     },
@@ -213,9 +398,9 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
     },
     {
       id: "t3",
-      title: "1-on-1 Form & Guidance",
+      title: "Online & 1-on-1 Coaching",
       role: "Personal Transformation Coaching",
-      bio: "No cookie-cutter PDFs. Get hands-on form correction, practical Nagpur-friendly diet habits, and honest weekly check-ins so your results actually stick.",
+      bio: "No cookie-cutter PDFs. Get hands-on form correction, practical Indian meal habits, and honest weekly check-ins so your results actually stick.",
       image:
         "https://images.unsplash.com/photo-1758875569399-99a7d80ace43?auto=format&fit=crop&w=1000&q=80",
     },
@@ -223,9 +408,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
   stats: [
     { id: "s1", value: 2025, suffix: "", label: "Established in Nagpur" },
     { id: "s2", value: 4, suffix: "+", label: "Dedicated Training Zones" },
-    { id: "s3", value: 6, suffix: " Days", label: "Morning & Evening Slots" },
+    { id: "s3", value: 100, suffix: "%", label: "In-Gym & Online Coaching" },
   ],
-  // Sample placeholder pairs — replace in /admin with real consenting member transformations!
   transformations: [
     {
       id: "tr1",
@@ -321,7 +505,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
       id: "p1",
       name: "Starter",
       tag: "FLEXIBLE",
-      description: "Perfect if you're testing the floor or getting back into a routine.",
+      description:
+        "Perfect if you're testing the floor or getting back into a routine.",
       monthlyPrice: "₹1,500",
       monthlySub: "/ month (1 Month Plan)",
       yearlyPrice: "₹6,000",
@@ -338,7 +523,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
       id: "p2",
       name: "Pro",
       tag: "BEST SELLER",
-      description: "Most popular choice to build momentum and see visible results.",
+      description:
+        "Most popular choice to build momentum and see visible results.",
       monthlyPrice: "₹3,500",
       monthlySub: "3 Months · ₹1,166 / mo",
       yearlyPrice: "₹10,000",
@@ -355,7 +541,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
       id: "p3",
       name: "Personal",
       tag: "1-ON-1 COACH",
-      description: "Hands-on coaching directly with our head trainer for faster goals.",
+      description:
+        "Hands-on coaching directly with our head trainer for faster goals.",
       monthlyPrice: "₹5,500",
       monthlySub: "/ month (Personal Training)",
       yearlyPrice: "₹14,999",
@@ -372,27 +559,27 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
   journeySteps: [
     {
       number: "01",
-      title: "Book Your Free Trial",
+      title: "Book Free Trial or Call",
       description:
-        "Pick morning or evening batch and experience the gym floor in person before paying a single rupee.",
+        "Visit us on Borgaon Road or book a 15-min video call for Online Coaching before paying anything.",
     },
     {
       number: "02",
       title: "Get Your Game Plan",
       description:
-        "Our coach reviews your goal, schedule, and current fitness level to map a clear workout routine.",
+        "Our coach reviews your goal, schedule, and diet to map a clear training + nutrition split.",
     },
     {
       number: "03",
       title: "Train With Focus",
       description:
-        "Walk into a sharp, clutter-free dark monochrome gym built for discipline and consistent progress.",
+        "Lift inside our clean monochrome gym or train at your own location with weekly WhatsApp form checks.",
     },
     {
       number: "04",
       title: "See & Feel Results",
       description:
-        "Track heavier lifts, better energy, sharper posture, and visible transformation week after week.",
+        "Track heavier lifts, sharper posture, and sustainable fat loss week after week.",
     },
   ],
   faqs: [
@@ -404,33 +591,33 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
     },
     {
       id: "f2",
-      question: "Is FT Fitness suitable for complete beginners?",
+      question: "How does your Online Personal Training work?",
       answer:
-        "100%. Our head trainer walks you through every machine, safe lifting posture, and a simple starter routine so you never feel lost on Day 1.",
+        "First, we do a free 15-minute video assessment call. Then our head coach designs your custom workout (for gym OR home bodyweight) and an Indian home-food diet plan. You send workout clips on WhatsApp for form reviews, and we adjust your plan every Sunday.",
     },
     {
       id: "f3",
-      question: "Is it a unisex and women-friendly gym?",
+      question: "Is FT Fitness suitable for complete beginners and women?",
       answer:
-        "Yes! FT Fitness is a clean, respectful unisex gym designed so both men and women can train comfortably in morning or evening batches.",
+        "100%. FT Fitness is a clean, respectful unisex gym designed so men, women, and Day-1 beginners train comfortably with full trainer guidance.",
     },
     {
       id: "f4",
-      question: "Do you offer calisthenics and personal training?",
+      question: "Do you offer authentic supplements via Powerstorm Nutrition?",
       answer:
-        "Yes—we have dedicated bodyweight/calisthenics equipment for pull-ups, dips, and core skills, plus optional 1-on-1 personal coaching.",
+        "Yes! FT Fitness is sponsored by Powerstorm Nutrition. Members and online clients get guidance on genuine, lab-tested whey and essentials with special member pricing.",
     },
     {
       id: "f5",
       question: "Can I try a workout before taking a membership?",
       answer:
-        "Absolutely. Book a free trial session using the form below or tap WhatsApp to visit at your preferred timing.",
+        "Absolutely. Book a free trial session (or free online discovery call) using the form below or tap WhatsApp.",
     },
     {
       id: "f6",
       question: "What are the gym timings?",
       answer:
-        "Open Monday to Saturday with Morning (5:30 AM – 11:00 AM) and Evening (4:30 PM – 10:00 PM) sessions. Confirm holiday timings on WhatsApp.",
+        "Open Monday to Saturday with Morning (5:30 AM – 11:00 AM) and Evening (4:30 PM – 10:00 PM) sessions.",
     },
   ],
   videoReels: [
@@ -452,8 +639,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
     },
     {
       id: "v3",
-      title: "Evening Lift Energy",
-      caption: "Inside the iron zone",
+      title: "Online Form Check Demo",
+      caption: "How our online clients train",
       thumbnail:
         "https://images.unsplash.com/photo-1605296867724-fa87a8ef53fd?auto=format&fit=crop&w=900&q=80",
       videoUrl: "https://www.instagram.com/ft_fitnessgym01/",
@@ -497,13 +684,12 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
     },
     {
       id: "g6",
-      title: "Personal Guidance",
+      title: "Personal & Online Guidance",
       caption: "Real coaching & accountability.",
       src: "https://images.unsplash.com/photo-1758875569399-99a7d80ace43?auto=format&fit=crop&w=1200&q=80",
       size: "normal",
     },
   ],
-  // Sample placeholder review cards — swap with real Google / Justdial reviews inside /admin!
   reviews: [
     {
       id: "r1",
@@ -519,8 +705,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
       id: "r2",
       author: "Sample Member 2",
       rating: 5,
-      title: "Amazing Calisthenics Setup",
-      text: "Auto-sync real Google reviews with /api/google-reviews or paste member feedback directly from /admin.",
+      title: "Online Coaching That Actually Works",
+      text: "Loved the Indian home-food diet plan and weekly WhatsApp video form checks. Zero guesswork!",
       relativeTime: "Sample preview",
       source: "Google",
       verified: true,
@@ -539,8 +725,8 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
       id: "r4",
       author: "Sample Member 4",
       rating: 5,
-      title: "Worth Every Rupee",
-      text: "Easy parking near Dinshaw Factory Gate 2 and disciplined morning crowd.",
+      title: "Genuine Powerstorm Supplements",
+      text: "Great guidance on nutrition without pushing unnecessary products. Worth every rupee.",
       relativeTime: "Sample preview",
       source: "Google",
       verified: true,
@@ -549,11 +735,13 @@ export const DEFAULT_GYM_DATA: GymSiteData = {
   leads: [
     {
       id: "lead-demo-1",
-      name: "Demo Inquiry",
+      name: "Demo Online Client",
       phone: "9876543210",
-      goal: "Muscle Gain",
-      batch: "Evening",
-      message: "Want to check the floor & timings around 7 PM.",
+      trainingType: "Online Coaching",
+      city: "Pune",
+      goal: "Fat Loss",
+      batch: "Flexible (Online)",
+      message: "Want the 12-week online plan with Indian home-food diet.",
       status: "New",
       createdAt: "Demo Entry",
     },
@@ -576,6 +764,11 @@ export function loadGymData(): GymSiteData {
       ...DEFAULT_GYM_DATA,
       ...parsed,
       config: { ...DEFAULT_GYM_DATA.config, ...(parsed.config || {}) },
+      sponsor: { ...DEFAULT_GYM_DATA.sponsor, ...(parsed.sponsor || {}) },
+      onlineTraining: {
+        ...DEFAULT_GYM_DATA.onlineTraining,
+        ...(parsed.onlineTraining || {}),
+      },
     };
   } catch {
     return DEFAULT_GYM_DATA;

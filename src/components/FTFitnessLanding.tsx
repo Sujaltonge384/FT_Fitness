@@ -21,17 +21,23 @@ import {
   Lock,
   Mail,
   MapPin,
+  Maximize2,
   MessageCircle,
   Phone,
   Play,
-  Plus,
   Send,
   Star,
   X,
-  Maximize2 ,
 } from "lucide-react";
 import { GoogleIcon, InstagramIcon } from "@/components/Icons";
 import SmoothScroll from "@/components/SmoothScroll";
+import GymCursor from "@/components/GymCursor";
+import CoachCardDeck from "@/components/CoachCardDeck";
+import {
+  CalorieCalculatorSection,
+  OnlineTrainingSection,
+  SponsorSection,
+} from "@/components/OnlineAndCalorieSection";
 import {
   FloatingScrollProp,
   Kettlebell3D,
@@ -49,10 +55,9 @@ import {
   loadGymData,
   subscribeGymData,
 } from "@/lib/gymStore";
-import CoachCardDeck from "@/components/CoachCardDeck";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-const TRANSFORM_INTERVAL_MS = 7500; // 7.5 seconds auto-advance
+const TRANSFORM_INTERVAL_MS = 7500;
 
 function AnimatedCounter({
   value,
@@ -63,12 +68,12 @@ function AnimatedCounter({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const inView = useInView(ref, { once: true, amount: 0.4 });
-  const [display, setDisplay] = useState(value >= 2000 ? 2000 : 0);
+  const [display, setDisplay] = useState(value);
 
   useEffect(() => {
     if (!inView) return;
     const start = value >= 2000 ? 2000 : 0;
-    const duration = 1250;
+    const duration = 1200;
     const t0 = performance.now();
     let raf = 0;
     const tick = (now: number) => {
@@ -89,6 +94,43 @@ function AnimatedCounter({
   );
 }
 
+/**
+ * Heavy spring-weighted scroll block:
+ * Tied directly to scroll wheel + damped mass so cards keep gliding & settling
+ * after you stop scrolling (never traps text at opacity: 0!).
+ */
+function HeavyScrollBlock({
+  children,
+  className = "",
+  yOffset = 46,
+  scaleFrom = 0.94,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  yOffset?: number;
+  scaleFrom?: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: ref,
+    offset: ["start end", "start 0.55"],
+  });
+  const smooth = useSpring(scrollYProgress, {
+    stiffness: 85,
+    damping: 22,
+    mass: 1.25,
+  });
+  const y = useTransform(smooth, [0, 1], [yOffset, 0]);
+  const scale = useTransform(smooth, [0, 1], [scaleFrom, 1]);
+  const opacity = useTransform(smooth, [0, 0.35, 1], [0.45, 0.9, 1]);
+
+  return (
+    <div ref={ref} className={className}>
+      <motion.div style={{ y, scale, opacity }}>{children}</motion.div>
+    </div>
+  );
+}
+
 function Reveal({
   children,
   delay = 0,
@@ -100,10 +142,16 @@ function Reveal({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 32 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration: 0.78, delay, ease: EASE }}
+      initial={{ opacity: 0.35, y: 36, scale: 0.97 }}
+      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+      viewport={{ once: true, amount: 0.1 }}
+      transition={{
+        type: "spring",
+        stiffness: 115,
+        damping: 22,
+        mass: 1.15,
+        delay,
+      }}
       className={className}
     >
       {children}
@@ -134,21 +182,21 @@ function BrandLogo({ name, logoUrl }: { name: string; logoUrl: string }) {
   return (
     <a
       href="#"
-      className="flex items-center gap-2.5 group font-[family-name:var(--font-display)]"
+      className="flex items-center gap-2 group font-[family-name:var(--font-display)]"
     >
       {logoUrl && !imgFailed ? (
         <img
           src={logoUrl}
           alt={name}
           onError={() => setImgFailed(true)}
-          className="h-9 w-auto object-contain"
+          className="h-6 sm:h-7 w-auto max-w-[100px] object-contain"
         />
       ) : (
-        <div className="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center font-bold text-xs tracking-tighter transition-transform duration-300 group-hover:scale-105">
+        <div className="w-7 h-7 rounded-full bg-white text-black flex items-center justify-center font-bold text-[11px] tracking-tighter transition-transform duration-300 group-hover:scale-105">
           FT
         </div>
       )}
-      <span className="text-sm sm:text-base font-bold tracking-[0.14em] text-white">
+      <span className="text-xs sm:text-sm font-bold tracking-[0.14em] text-white">
         {name}
       </span>
     </a>
@@ -170,9 +218,6 @@ export default function FTFitnessLanding() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [hoveredMenu, setHoveredMenu] = useState<string | null>(null);
 
-  // Interactive sections
-  const [trainerIdx, setTrainerIdx] = useState(0);
-  const [trainerBioOpen, setTrainerBioOpen] = useState(false);
   const [transformIdx, setTransformIdx] = useState(0);
   const [transformPaused, setTransformPaused] = useState(false);
   const [billingMode, setBillingMode] = useState<"monthly" | "yearly">(
@@ -186,11 +231,17 @@ export default function FTFitnessLanding() {
     thumb: string;
   } | null>(null);
 
-  // Trial Form
+  // Lead / Trial / Online Coaching Form
   const [leadName, setLeadName] = useState("");
   const [leadPhone, setLeadPhone] = useState("");
   const [leadGoal, setLeadGoal] = useState("Muscle Gain");
-  const [leadBatch, setLeadBatch] = useState<"Morning" | "Evening">("Evening");
+  const [trainingType, setTrainingType] = useState<"In-Gym" | "Online Coaching">(
+    "In-Gym"
+  );
+  const [leadCity, setLeadCity] = useState("Nagpur");
+  const [leadBatch, setLeadBatch] = useState<
+    "Morning" | "Evening" | "Flexible (Online)"
+  >("Evening");
   const [leadMsg, setLeadMsg] = useState("");
   const [leadDone, setLeadDone] = useState(false);
 
@@ -218,44 +269,68 @@ export default function FTFitnessLanding() {
     reviews,
   } = data;
 
-  // Owner photo used in FAQ & Journey Card 4 (always matches your real gym owner!)
   const ownerPhoto = trainerCards[0]?.image || config.faqImage;
 
-  // Global damped scroll progress
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
-    stiffness: 110,
+    stiffness: 95,
     damping: 26,
     restDelta: 0.001,
   });
 
-  // Hero scroll parallax
+  // Heavy Hero Scroll Physics
   const heroRef = useRef<HTMLElement>(null);
   const { scrollYProgress: heroScroll } = useScroll({
     target: heroRef,
     offset: ["start start", "end start"],
   });
-  const smoothHero = useSpring(heroScroll, { stiffness: 90, damping: 24 });
-  const heroImgY = useTransform(smoothHero, [0, 1], ["0%", "20%"]);
-  const heroImgScale = useTransform(smoothHero, [0, 1], [1.02, 1.15]);
-  const heroTextY = useTransform(smoothHero, [0, 1], ["0%", "26%"]);
-  const heroOpacity = useTransform(smoothHero, [0, 0.78], [1, 0]);
+  const smoothHero = useSpring(heroScroll, {
+    stiffness: 70,
+    damping: 22,
+    mass: 1.25,
+  });
+  const heroImgY = useTransform(smoothHero, [0, 1], ["0%", "24%"]);
+  const heroImgScale = useTransform(smoothHero, [0, 1], [1.02, 1.18]);
+  const heroTextY = useTransform(smoothHero, [0, 1], ["0%", "28%"]);
+  const heroOpacity = useTransform(smoothHero, [0, 0.72], [1, 0]);
 
-  // FAQ owner parallax
+  // Interactive desktop mouse spotlight & subtle 3D portrait parallax
+  const mouseX = useSpring(0, { stiffness: 75, damping: 24 });
+  const mouseY = useSpring(0, { stiffness: 75, damping: 24 });
+  const spotX = useSpring(50, { stiffness: 75, damping: 24 });
+  const spotY = useSpring(50, { stiffness: 75, damping: 24 });
+  const spotBg = useTransform(
+    [spotX, spotY],
+    ([x, y]) =>
+      `radial-gradient(560px circle at ${x}% ${y}%, rgba(255,255,255,0.09), transparent 65%)`
+  );
+
+  const handleHeroMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * 100;
+    const py = ((e.clientY - rect.top) / rect.height) * 100;
+    spotX.set(px);
+    spotY.set(py);
+    mouseX.set(((px - 50) / 50) * -14);
+    mouseY.set(((py - 50) / 50) * -10);
+  };
+
+  // Heavy FAQ Owner Parallax
   const faqRef = useRef<HTMLElement>(null);
   const { scrollYProgress: faqScroll } = useScroll({
     target: faqRef,
     offset: ["start end", "end start"],
   });
-  const smoothFaq = useSpring(faqScroll, { stiffness: 80, damping: 24 });
-  const ownerY = useTransform(smoothFaq, [0, 1], [40, -35]);
+  const smoothFaq = useSpring(faqScroll, {
+    stiffness: 70,
+    damping: 22,
+    mass: 1.2,
+  });
+  const ownerY = useTransform(smoothFaq, [0, 1], [48, -36]);
 
-  const safeTrainerIdx =
-    trainerCards.length > 0 ? trainerIdx % trainerCards.length : 0;
   const safeTransformIdx =
     transformations.length > 0 ? transformIdx % transformations.length : 0;
 
-  // AUTO-ADVANCE Before/After every 7.5 seconds (pauses on hover/touch!)
   useEffect(() => {
     if (transformations.length <= 1 || transformPaused) return;
     const id = window.setInterval(() => {
@@ -264,15 +339,6 @@ export default function FTFitnessLanding() {
     return () => window.clearInterval(id);
   }, [transformations.length, transformPaused, safeTransformIdx]);
 
-  const nextTrainer = () => {
-    setTrainerBioOpen(false);
-    setTrainerIdx((i) => (i + 1) % trainerCards.length);
-  };
-  const prevTrainer = () => {
-    setTrainerBioOpen(false);
-    setTrainerIdx((i) => (i - 1 + trainerCards.length) % trainerCards.length);
-  };
-
   const nextTransform = () =>
     setTransformIdx((i) => (i + 1) % transformations.length);
   const prevTransform = () =>
@@ -280,7 +346,6 @@ export default function FTFitnessLanding() {
       (i) => (i - 1 + transformations.length) % transformations.length
     );
 
-  // Close menu with Escape key
   useEffect(() => {
     if (!menuOpen && lightboxIdx === null && !activeReel) return;
     const onKey = (e: KeyboardEvent) => {
@@ -308,8 +373,13 @@ export default function FTFitnessLanding() {
     addLead({
       name: leadName.trim(),
       phone: leadPhone.trim(),
+      trainingType,
+      city:
+        trainingType === "Online Coaching"
+          ? leadCity.trim() || "Online"
+          : "Nagpur",
       goal: leadGoal,
-      batch: leadBatch,
+      batch: trainingType === "Online Coaching" ? "Flexible (Online)" : leadBatch,
       message: leadMsg.trim(),
     });
     setLeadDone(true);
@@ -327,6 +397,7 @@ export default function FTFitnessLanding() {
   const floatingMenuLinks = [
     { label: "About Us", href: "#about" },
     { label: "Programs", href: "#programs" },
+    { label: "Online Coaching", href: "#online-training" },
     { label: "Our Prices", href: "#plans" },
     { label: "Gallery", href: "#gallery" },
     { label: "Reviews", href: "#reviews" },
@@ -336,17 +407,16 @@ export default function FTFitnessLanding() {
 
   return (
     <div className="min-h-screen bg-[#070707] text-white">
-      {/* Heavy Weighted Lenis Scroll Physics */}
       <SmoothScroll />
+      <GymCursor />
 
-      {/* Top Scroll Progress Bar */}
       <motion.div
         style={{ scaleX }}
         className="fixed top-0 left-0 right-0 h-[2px] bg-white origin-left z-[70]"
       />
 
-      {/* ==================== HEADER + EXACT FITFLOW CORNER GLASS MENU ==================== */}
-      <header className="fixed top-0 inset-x-0 z-50 pointer-events-none">
+      {/* ==================== HEADER + EXACT CORNER GLASS MENU ==================== */}
+      <header className="fixed top-0 inset-x-0 z-[60] pointer-events-none">
         {config.promoEnabled && config.promoText && (
           <a
             href="#trial"
@@ -357,86 +427,61 @@ export default function FTFitnessLanding() {
         )}
 
         <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-4 flex items-start justify-between">
-          {/* Top-Left Logo Pill */}
-          <div className="pointer-events-auto bg-black/50 backdrop-blur-xl border border-white/10 rounded-full pl-2 pr-4 py-1.5 shadow-xl">
+          <div className="pointer-events-auto bg-black/50 backdrop-blur-xl border border-white/10 rounded-full px-3 py-1.5 shadow-xl">
             <BrandLogo name={config.name} logoUrl={config.logoUrl} />
           </div>
 
-          {/* Top-Right Morphing Corner Glass Menu Card */}
           <div className="pointer-events-auto relative">
             <AnimatePresence>
               {menuOpen && (
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.76, y: -10 }}
+                  initial={{ opacity: 0, scale: 0.78, y: -10 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.82, y: -8 }}
+                  exit={{ opacity: 0, scale: 0.84, y: -8 }}
                   transition={{
                     type: "spring",
-                    stiffness: 290,
-                    damping: 26,
-                    mass: 0.9,
+                    stiffness: 260,
+                    damping: 24,
+                    mass: 0.95,
                   }}
                   style={{ transformOrigin: "top right" }}
-                  className="absolute -top-3 -right-3 w-[280px] sm:w-[310px] rounded-[30px] bg-[#131417]/82 backdrop-blur-2xl border border-white/15 shadow-[0_32px_90px_rgba(0,0,0,0.8)] pt-20 pb-7 px-7"
+                  className="absolute -top-3 -right-3 w-[280px] sm:w-[310px] rounded-[30px] bg-[#131417]/88 backdrop-blur-2xl border border-white/15 shadow-[0_32px_90px_rgba(0,0,0,0.85)] pt-20 pb-7 px-7"
                 >
                   <nav className="flex flex-col space-y-1.5">
-                    {floatingMenuLinks.map((item, idx) => {
+                    {floatingMenuLinks.map((item) => {
                       const isHovered = hoveredMenu === item.label;
                       return (
-                        <motion.a
+                        <a
                           key={item.href}
                           href={item.href}
                           onClick={() => setMenuOpen(false)}
                           onMouseEnter={() => setHoveredMenu(item.label)}
                           onMouseLeave={() => setHoveredMenu(null)}
-                          initial={{ opacity: 0, x: -10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{
-                            delay: 0.06 + idx * 0.035,
-                            duration: 0.35,
-                            ease: EASE,
-                          }}
                           className={`group flex items-center py-1.5 font-[family-name:var(--font-display)] text-[22px] font-semibold tracking-tight transition-colors ${
                             item.highlight
                               ? "text-white pt-3 mt-1 border-t border-white/10"
                               : "text-zinc-200 hover:text-white"
                           }`}
                         >
-                          {/* Sliding bullet dot indicator matching clip 1! */}
-                          <motion.span
-                            animate={{
-                              width: isHovered ? 14 : 0,
-                              opacity: isHovered ? 1 : 0,
-                              scale: isHovered ? 1 : 0.4,
-                            }}
-                            transition={{
-                              type: "spring",
-                              stiffness: 420,
-                              damping: 28,
-                            }}
-                            className="inline-flex items-center overflow-hidden shrink-0"
+                          <span
+                            className={`inline-flex items-center overflow-hidden transition-all duration-200 ${
+                              isHovered ? "w-3.5 opacity-100" : "w-0 opacity-0"
+                            }`}
                           >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                item.highlight ? "bg-white shadow-[0_0_8px_#fff]" : "bg-zinc-200"
-                              }`}
-                            />
-                          </motion.span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_#fff]" />
+                          </span>
                           <span
                             className={
-                              item.highlight
-                                ? "text-silver-gradient"
-                                : "transition-opacity"
+                              item.highlight ? "text-silver-gradient" : ""
                             }
                           >
                             {item.label}
                           </span>
-                        </motion.a>
+                        </a>
                       );
                     })}
                   </nav>
 
-                  {/* Quick Owner Admin shortcut inside menu card */}
                   <div className="mt-5 pt-4 border-t border-white/10 flex items-center justify-between text-[11px]">
                     <Link
                       href="/admin"
@@ -460,35 +505,18 @@ export default function FTFitnessLanding() {
               )}
             </AnimatePresence>
 
-            {/* The persistent glowing pill button that morphs MENU <-> CLOSE */}
-            <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.94 }}
+            <button
+              type="button"
+              suppressHydrationWarning
               onClick={() => setMenuOpen((o) => !o)}
-              className={`relative z-20 rounded-full px-6 py-2.5 text-[11px] font-bold uppercase tracking-[0.2em] cursor-pointer transition-all duration-300 ${
-                menuOpen
-                  ? "bg-white text-black shadow-[0_0_28px_rgba(255,255,255,0.4)]"
-                  : "bg-white text-black shadow-[0_0_26px_rgba(255,255,255,0.28)] hover:shadow-[0_0_34px_rgba(255,255,255,0.48)]"
-              }`}
+              className="relative z-20 rounded-full bg-white text-black px-6 py-2.5 text-[11px] font-bold uppercase tracking-[0.2em] cursor-pointer shadow-[0_0_28px_rgba(255,255,255,0.3)] hover:scale-105 active:scale-95 transition-all"
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={menuOpen ? "close" : "menu"}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16 }}
-                  className="block"
-                >
-                  {menuOpen ? "CLOSE" : "MENU"}
-                </motion.span>
-              </AnimatePresence>
-            </motion.button>
+              {menuOpen ? "CLOSE" : "MENU"}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Backdrop click-away when menu card is open */}
       <AnimatePresence>
         {menuOpen && (
           <motion.div
@@ -496,109 +524,129 @@ export default function FTFitnessLanding() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setMenuOpen(false)}
-            className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]"
+            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px]"
           />
         )}
       </AnimatePresence>
 
       <main>
-        {/* ==================== 1. FULL-BLEED FITFLOW HERO ==================== */}
+        {/* ==================== 1. CINEMATIC HEAVY-SCROLL HERO ==================== */}
         <section
           ref={heroRef}
+          onMouseMove={handleHeroMouseMove}
           className="relative min-h-[100svh] w-full flex items-end overflow-hidden bg-[#070707]"
         >
           <motion.div
             style={{ y: heroImgY, scale: heroImgScale }}
             className="absolute inset-0 z-0"
           >
-            <img
+            <motion.img
+              style={{ x: mouseX, y: mouseY }}
               src={config.heroImage}
               alt={`${config.name} — Best Gym in Borgaon Road Nagpur`}
               fetchPriority="high"
-              className="w-full h-full object-cover object-center grayscale contrast-125 brightness-[0.46]"
+              className="w-full h-full object-cover object-[72%_12%] sm:object-[80%_10%] lg:object-[85%_12%] grayscale contrast-[1.1] brightness-[0.88] scale-[1.03]"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#070707] via-[#070707]/35 to-[#070707]/55" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#070707]/85 via-transparent to-transparent" />
-            <div className="absolute inset-0 noise-dots opacity-40" />
+            <motion.div
+              style={{ background: spotBg }}
+              className="pointer-events-none absolute inset-0"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#070707] via-[#070707]/80 lg:via-[#070707]/35 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#070707] via-[#070707]/70 sm:via-[#070707]/30 lg:via-transparent to-[#070707]/45" />
+            <div className="absolute inset-0 noise-dots opacity-25" />
           </motion.div>
 
           <motion.div
             style={{ y: heroTextY, opacity: heroOpacity }}
             className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 w-full pt-32 pb-12 sm:pb-16"
           >
-            <motion.a
-              href="#reviews"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, ease: EASE }}
-              className="inline-flex items-center gap-2.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-4 py-1.5 mb-6 text-xs text-zinc-200 hover:bg-white/15 transition-colors"
-            >
-              <span className="font-semibold text-white">
-                {config.overallRating.toFixed(1)} out of 5
-              </span>
-              <Star className="w-3.5 h-3.5 fill-white text-white" />
-              <span className="inline-flex items-center gap-1 text-zinc-300">
-                <GoogleIcon className="w-3.5 h-3.5" />
-                Reviews
-              </span>
-            </motion.a>
+            <div className="max-w-xl">
+              <a
+                href="#reviews"
+                className="animate-hero-rise inline-flex flex-wrap items-center gap-2.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-4 py-1.5 mb-6 text-xs text-zinc-200 hover:bg-white/20 hover:border-white/30 transition-all"
+              >
+                <span className="font-semibold text-white">
+                  {config.overallRating.toFixed(1)} out of 5
+                </span>
+                <Star className="w-3.5 h-3.5 fill-white text-white" />
+                <span className="inline-flex items-center gap-1 text-zinc-300">
+                  <GoogleIcon className="w-3.5 h-3.5" />
+                  Reviews
+                </span>
+                <span className="text-white/30">·</span>
+                <span className="text-[10px] uppercase tracking-[0.16em] text-zinc-300">
+                  {config.shortLocation}
+                </span>
+              </a>
 
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
-              <h1 className="font-[family-name:var(--font-display)] font-bold tracking-[-0.04em] leading-[0.94] text-[clamp(3.3rem,10vw,7.8rem)]">
-                {[config.heroLine1, config.heroLine2, config.heroLine3].map(
-                  (line, i) => (
-                    <span key={i} className="block overflow-hidden">
-                      <motion.span
-                        initial={{ y: "105%" }}
-                        animate={{ y: 0 }}
-                        transition={{
-                          duration: 0.9,
-                          delay: 0.08 + i * 0.12,
-                          ease: EASE,
-                        }}
-                        className={`block ${
-                          i === 1 ? "text-silver-gradient" : "text-white"
-                        }`}
-                      >
-                        {line}
-                      </motion.span>
-                    </span>
-                  )
-                )}
+              <h1 className="font-[family-name:var(--font-display)] font-bold tracking-[-0.04em] leading-[0.93] text-[clamp(3.3rem,9.5vw,7rem)]">
+                <span className="block overflow-hidden">
+                  <span className="block text-white animate-line-1">
+                    {config.heroLine1}
+                  </span>
+                </span>
+                <span className="block overflow-hidden">
+                  <span className="block text-silver-gradient animate-line-2">
+                    {config.heroLine2}
+                  </span>
+                </span>
+                <span className="block overflow-hidden">
+                  <span className="block text-white animate-line-3">
+                    {config.heroLine3}
+                  </span>
+                </span>
               </h1>
 
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.78, delay: 0.5, ease: EASE }}
-                className="max-w-sm lg:pb-3"
-              >
-                <p className="text-sm sm:text-[15px] text-zinc-300 leading-relaxed mb-6">
+              <div className="animate-hero-rise-delay-2 mt-6 max-w-md">
+                <p className="text-sm sm:text-[15px] text-zinc-300 leading-relaxed mb-7">
                   {config.heroSubtitle}
                 </p>
-                <motion.a
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.96 }}
-                  href="#trial"
-                  className="inline-flex items-center gap-4 rounded-full bg-white text-black pl-6 pr-2 py-2 text-xs font-bold uppercase tracking-[0.14em] hover:bg-zinc-200 transition-colors shadow-[0_0_32px_rgba(255,255,255,0.2)]"
-                >
-                  <span>Start Your Journey</span>
-                  <span className="w-9 h-9 rounded-full bg-black text-white flex items-center justify-center">
-                    <ArrowUpRight className="w-4 h-4" />
-                  </span>
-                </motion.a>
-              </motion.div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href="#trial"
+                    className="group inline-flex items-center gap-3.5 rounded-full bg-white text-black pl-6 pr-2 py-2 text-xs font-bold uppercase tracking-[0.14em] hover:bg-zinc-200 hover:scale-[1.04] active:scale-95 transition-all shadow-[0_0_32px_rgba(255,255,255,0.25)]"
+                  >
+                    <span>Start Your Journey</span>
+                    <span className="w-9 h-9 rounded-full bg-black text-white flex items-center justify-center group-hover:rotate-45 transition-transform duration-300">
+                      <ArrowUpRight className="w-4 h-4" />
+                    </span>
+                  </a>
+
+                  <a
+                    href="#online-training"
+                    className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 backdrop-blur-md px-5 py-3.5 text-xs font-bold uppercase tracking-[0.14em] text-white hover:bg-white hover:text-black hover:scale-[1.03] transition-all"
+                  >
+                    Online Coaching
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2.5 mt-12 text-[10px] uppercase tracking-[0.26em] text-zinc-500">
+              <motion.span
+                animate={{ y: [0, 5, 0] }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 1.8,
+                  ease: "easeInOut",
+                }}
+                className="w-5 h-8 rounded-full border border-white/20 flex items-start justify-center p-1.5"
+              >
+                <span className="w-1 h-1.5 rounded-full bg-white" />
+              </motion.span>
+              Scroll to explore
             </div>
           </motion.div>
         </section>
 
-        {/* ==================== 2. ABOUT + 3D TRAINER CARD STACK ==================== */}
+        {/* ==================== 2. ABOUT + 3D COACH CARD STACK ==================== */}
         <section
           id="about"
           className="relative bg-[#0B0B0B] pt-24 sm:pt-32 pb-20 sm:pb-28 border-t border-white/5 overflow-x-clip"
         >
           <div className="max-w-4xl mx-auto px-5 sm:px-8 text-center">
-            <Reveal>
+            <HeavyScrollBlock yOffset={36} scaleFrom={0.96}>
               <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-4">
                 About Us
               </p>
@@ -612,21 +660,19 @@ export default function FTFitnessLanding() {
                 clean focus, real coaching, and a dark-monochrome environment
                 built so you genuinely look forward to every workout.
               </p>
-            </Reveal>
+            </HeavyScrollBlock>
           </div>
 
-          {/* 3D Stacked Single-Trainer Card Deck */}
           <CoachCardDeck trainerName={trainerName} cards={trainerCards} />
 
           <p className="text-center text-[11px] uppercase tracking-[0.2em] text-zinc-500 mt-2">
             Swipe card or tap + to read coach bio
           </p>
 
-          {/* Giant Stats Row */}
           <div className="max-w-6xl mx-auto px-5 sm:px-8 mt-20 sm:mt-24">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-10 sm:gap-6 text-center border-t border-white/10 pt-14">
               {stats.map((st, idx) => (
-                <Reveal key={st.id} delay={idx * 0.1}>
+                <Reveal key={st.id} delay={idx * 0.08}>
                   <div className="font-[family-name:var(--font-display)] text-5xl sm:text-6xl lg:text-7xl font-bold tracking-[-0.04em] text-silver-gradient">
                     <AnimatedCounter value={st.value} suffix={st.suffix} />
                   </div>
@@ -639,7 +685,7 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-        {/* ==================== 3. REAL PEOPLE. REAL RESULTS. (AUTO 7.5s!) ==================== */}
+        {/* ==================== 3. REAL PEOPLE. REAL RESULTS. (7.5s AUTO) ==================== */}
         <section
           id="results"
           className="bg-[#111111] py-24 sm:py-32 border-t border-white/5"
@@ -647,7 +693,7 @@ export default function FTFitnessLanding() {
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
             <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
               <div className="lg:col-span-4">
-                <Reveal>
+                <HeavyScrollBlock yOffset={40} scaleFrom={0.96}>
                   <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-zinc-500 mb-3">
                     Transformations
                   </p>
@@ -669,146 +715,157 @@ export default function FTFitnessLanding() {
                     </Link>
                     .
                   </p>
-                </Reveal>
+                </HeavyScrollBlock>
               </div>
 
-              <div
+              <HeavyScrollBlock
+                yOffset={54}
+                scaleFrom={0.93}
                 className="lg:col-span-8"
-                onMouseEnter={() => setTransformPaused(true)}
-                onMouseLeave={() => setTransformPaused(false)}
-                onTouchStart={() => setTransformPaused(true)}
-                onTouchEnd={() => setTransformPaused(false)}
               >
-                <div className="relative rounded-[28px] overflow-hidden border border-white/12 bg-[#181818] shadow-2xl">
-                  <AnimatePresence mode="wait">
-                    {transformations[safeTransformIdx] && (
-                      <motion.div
-                        key={transformations[safeTransformIdx].id}
-                        initial={{ opacity: 0, x: 48 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -48 }}
-                        transition={{ duration: 0.55, ease: EASE }}
-                        drag="x"
-                        dragConstraints={{ left: 0, right: 0 }}
-                        dragElastic={0.2}
-                        style={{ touchAction: "pan-y" }}
-                        onDragEnd={(_, info) => {
-                          if (info.offset.x < -55) nextTransform();
-                          else if (info.offset.x > 55) prevTransform();
-                        }}
-                        className="cursor-grab active:cursor-grabbing"
-                      >
-                        <div className="grid grid-cols-2 divide-x divide-black">
-                          <div className="relative aspect-[4/5] sm:aspect-[4/4]">
-                            <img
-                              src={
-                                transformations[safeTransformIdx].beforeImage
-                              }
-                              alt="Before transformation"
-                              loading="lazy"
-                              draggable={false}
-                              className="w-full h-full object-cover grayscale brightness-75"
-                            />
-                            <span className="absolute top-3 left-3 sm:top-4 sm:left-4 rounded-full bg-black/70 backdrop-blur-md border border-white/20 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em]">
-                              Before
-                            </span>
-                          </div>
-                          <div className="relative aspect-[4/5] sm:aspect-[4/4]">
-                            <img
-                              src={transformations[safeTransformIdx].afterImage}
-                              alt="After transformation"
-                              loading="lazy"
-                              draggable={false}
-                              className="w-full h-full object-cover grayscale contrast-125"
-                            />
-                            <span className="absolute top-3 right-3 sm:top-4 sm:right-4 rounded-full bg-white text-black px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em]">
-                              After
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="bg-[#0A0A0A]/95 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-white/10">
-                          <div>
-                            <p className="font-[family-name:var(--font-display)] font-bold text-base">
-                              {transformations[safeTransformIdx].name}
-                            </p>
-                            <p className="text-xs text-zinc-400">
-                              {transformations[safeTransformIdx].result}
-                            </p>
-                          </div>
-                          <span className="text-[11px] uppercase tracking-[0.18em] text-zinc-300">
-                            {transformations[safeTransformIdx].duration}
-                          </span>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  <button
-                    onClick={prevTransform}
-                    aria-label="Previous result"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center hover:bg-white hover:text-black transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={nextTransform}
-                    aria-label="Next result"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center hover:bg-white hover:text-black transition-colors cursor-pointer"
-                  >
-                    <ChevronRight className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* Dots Pill with live 7.5s Progress Fill */}
-                <div className="flex justify-center mt-5">
-                  <div className="inline-flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-4 py-2.5">
-                    {transformations.map((t, idx) => {
-                      const isActive = idx === safeTransformIdx;
-                      return (
-                        <button
-                          key={t.id}
-                          aria-label={`View transformation ${idx + 1}`}
-                          onClick={() => setTransformIdx(idx)}
-                          className={`relative h-2 rounded-full overflow-hidden transition-all cursor-pointer ${
-                            isActive
-                              ? "w-10 bg-zinc-700"
-                              : "w-2 bg-zinc-600 hover:bg-zinc-400"
-                          }`}
+                <div
+                  data-cursor="view"
+                  onMouseEnter={() => setTransformPaused(true)}
+                  onMouseLeave={() => setTransformPaused(false)}
+                  onTouchStart={() => setTransformPaused(true)}
+                  onTouchEnd={() => setTransformPaused(false)}
+                >
+                  <div className="relative rounded-[28px] overflow-hidden border border-white/12 bg-[#181818] shadow-2xl">
+                    <AnimatePresence mode="wait" initial={false}>
+                      {transformations[safeTransformIdx] && (
+                        <motion.div
+                          key={transformations[safeTransformIdx].id}
+                          initial={{ opacity: 0.4, x: 32 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0.4, x: -32 }}
+                          transition={{ duration: 0.45, ease: EASE }}
+                          drag="x"
+                          dragConstraints={{ left: 0, right: 0 }}
+                          dragElastic={0.2}
+                          style={{ touchAction: "pan-y" }}
+                          onDragEnd={(_, info) => {
+                            if (info.offset.x < -55) nextTransform();
+                            else if (info.offset.x > 55) prevTransform();
+                          }}
+                          className="cursor-grab active:cursor-grabbing"
                         >
-                          {isActive && (
-                            <motion.span
-                              key={`${safeTransformIdx}-${transformPaused}`}
-                              initial={{ width: "0%" }}
-                              animate={{
-                                width: transformPaused ? "30%" : "100%",
-                              }}
-                              transition={{
-                                duration: transformPaused
-                                  ? 0.2
-                                  : TRANSFORM_INTERVAL_MS / 1000,
-                                ease: "linear",
-                              }}
-                              className="absolute inset-y-0 left-0 bg-white rounded-full"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
+                          <div className="grid grid-cols-2 divide-x divide-black">
+                            <div className="relative aspect-[4/5] sm:aspect-[4/4]">
+                              <img
+                                src={
+                                  transformations[safeTransformIdx].beforeImage
+                                }
+                                alt="Before transformation"
+                                loading="lazy"
+                                draggable={false}
+                                className="w-full h-full object-cover grayscale brightness-75"
+                              />
+                              <span className="absolute top-3 left-3 sm:top-4 sm:left-4 rounded-full bg-black/70 backdrop-blur-md border border-white/20 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em]">
+                                Before
+                              </span>
+                            </div>
+                            <div className="relative aspect-[4/5] sm:aspect-[4/4]">
+                              <img
+                                src={
+                                  transformations[safeTransformIdx].afterImage
+                                }
+                                alt="After transformation"
+                                loading="lazy"
+                                draggable={false}
+                                className="w-full h-full object-cover grayscale contrast-125"
+                              />
+                              <span className="absolute top-3 right-3 sm:top-4 sm:right-4 rounded-full bg-white text-black px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em]">
+                                After
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="bg-[#0A0A0A]/95 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-white/10">
+                            <div>
+                              <p className="font-[family-name:var(--font-display)] font-bold text-base">
+                                {transformations[safeTransformIdx].name}
+                              </p>
+                              <p className="text-xs text-zinc-400">
+                                {transformations[safeTransformIdx].result}
+                              </p>
+                            </div>
+                            <span className="text-[11px] uppercase tracking-[0.18em] text-zinc-300">
+                              {transformations[safeTransformIdx].duration}
+                            </span>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    <button
+                      type="button"
+                      suppressHydrationWarning
+                      onClick={prevTransform}
+                      aria-label="Previous result"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center hover:bg-white hover:text-black transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      suppressHydrationWarning
+                      onClick={nextTransform}
+                      aria-label="Next result"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/20 flex items-center justify-center hover:bg-white hover:text-black transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <div className="flex justify-center mt-5">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-4 py-2.5">
+                      {transformations.map((t, idx) => {
+                        const isActive = idx === safeTransformIdx;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            suppressHydrationWarning
+                            aria-label={`View transformation ${idx + 1}`}
+                            onClick={() => setTransformIdx(idx)}
+                            className={`relative h-2 rounded-full overflow-hidden transition-all cursor-pointer ${
+                              isActive
+                                ? "w-10 bg-zinc-700"
+                                : "w-2 bg-zinc-600 hover:bg-zinc-400"
+                            }`}
+                          >
+                            {isActive && (
+                              <span
+                                key={`${safeTransformIdx}-${transformPaused}`}
+                                className={`absolute inset-y-0 left-0 bg-white rounded-full ${
+                                  transformPaused
+                                    ? "w-1/3"
+                                    : "animate-fill-bar"
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
-              </div>
+              </HeavyScrollBlock>
             </div>
           </div>
         </section>
 
-        {/* ==================== 4. YOUR GOALS. YOUR PLAN. (OVERFLOWING 3D FLOATING ICONS!) ==================== */}
+        {/* ==================== 4. YOUR GOALS. YOUR PLAN. (HEAVY SCROLL + 3D PROPS) ==================== */}
         <section
           id="programs"
           className="bg-[#070707] py-24 sm:py-32 border-t border-white/5 overflow-x-clip"
         >
           <div className="max-w-5xl mx-auto px-5 sm:px-8">
-            <Reveal className="text-center max-w-2xl mx-auto mb-20">
+            <HeavyScrollBlock
+              yOffset={40}
+              scaleFrom={0.95}
+              className="text-center max-w-2xl mx-auto mb-20"
+            >
               <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-4">
                 Training Programs
               </p>
@@ -820,20 +877,18 @@ export default function FTFitnessLanding() {
                 Fitness isn&apos;t one-size-fits-all. Structured training built
                 for every level on Borgaon Road, Nagpur.
               </p>
-            </Reveal>
+            </HeavyScrollBlock>
 
             <div className="space-y-12 sm:space-y-16">
               {programs.map((program, idx) => {
                 const isEven = idx % 2 === 0;
                 return (
-                  <Reveal key={program.id} delay={0.04}>
-                    {/* Outer wrapper uses overflow-visible so the 3D prop pops OUT! */}
-                    <motion.div
-                      whileHover={{ y: -4 }}
-                      transition={{ duration: 0.35, ease: EASE }}
-                      className="group relative rounded-[32px] bg-[#131315] border border-white/10 hover:border-white/25 transition-colors"
-                    >
-                      {/* Inner background glow layer (clipped safely) */}
+                  <HeavyScrollBlock
+                    key={program.id}
+                    yOffset={60}
+                    scaleFrom={0.92}
+                  >
+                    <div className="group relative rounded-[32px] bg-[#131315] border border-white/10 hover:border-white/25 hover:-translate-y-1 transition-all duration-300">
                       <div className="pointer-events-none absolute inset-0 rounded-[32px] overflow-hidden">
                         <div
                           className={`absolute -bottom-24 ${
@@ -843,7 +898,6 @@ export default function FTFitnessLanding() {
                         <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
                       </div>
 
-                      {/* Top-right diagonal arrow */}
                       <a
                         href={createWhatsAppLink(
                           config.whatsappNumber,
@@ -857,10 +911,9 @@ export default function FTFitnessLanding() {
                         <ArrowUpRight className="w-4 h-4" />
                       </a>
 
-                      {/* Floating Overflowing 3D Monochrome Object! */}
                       <FloatingScrollProp
-                        scrollYRange={isEven ? [-38, 34] : [34, -38]}
-                        rotateRange={isEven ? [-12, 12] : [12, -12]}
+                        scrollYRange={isEven ? [-44, 38] : [38, -44]}
+                        rotateRange={isEven ? [-14, 14] : [14, -14]}
                         className={`hidden sm:block absolute z-30 top-1/2 -translate-y-1/2 ${
                           isEven ? "-right-10 md:-right-16" : "-left-10 md:-left-16"
                         }`}
@@ -868,7 +921,6 @@ export default function FTFitnessLanding() {
                         {renderProgram3DProp(idx)}
                       </FloatingScrollProp>
 
-                      {/* Card Content */}
                       <div
                         className={`relative z-10 p-7 sm:p-12 md:p-14 ${
                           isEven ? "sm:pr-44 md:pr-56" : "sm:pl-44 md:pl-56"
@@ -897,25 +949,18 @@ export default function FTFitnessLanding() {
                           ))}
                         </ul>
 
-                        {/* Compact mobile floating icon */}
-                        {/* Crisp floating 3D icon on mobile */}
                         <div className="sm:hidden mt-6 -mb-4 flex justify-end">
-                             <motion.div
-                                 animate={{ y: [0, -6, 0] }}
-                                 transition={{ repeat: Infinity, duration: 4.5, ease: "easeInOut" }}
-                                 className="drop-shadow-[0_18px_28px_rgba(0,0,0,0.85)]"
-                          >
-                             {renderProgram3DProp(idx)}
-                             </motion.div>
+                          <div className="drop-shadow-[0_18px_28px_rgba(0,0,0,0.85)]">
+                            {renderProgram3DProp(idx)}
+                          </div>
                         </div>
                       </div>
-                    </motion.div>
-                  </Reveal>
+                    </div>
+                  </HeavyScrollBlock>
                 );
               })}
             </div>
 
-            {/* Transition CTA */}
             <Reveal className="text-center mt-24">
               <p className="text-sm sm:text-base font-medium text-zinc-400">
                 No matter your fitness level, we have a program
@@ -936,7 +981,7 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-        {/* ==================== 5. EDITORIAL BANNER + GALLERY ==================== */}
+        {/* ==================== 5. EDITORIAL BANNER + ZERO-GAP GALLERY ==================== */}
         <section className="relative h-[50vh] sm:h-[60vh] min-h-[360px] overflow-hidden flex items-end bg-black border-y border-white/10">
           <img
             src={config.editorialImage}
@@ -967,12 +1012,11 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-       <section
+        <section
           id="gallery"
           className="bg-[#0B0B0B] py-24 sm:py-32 border-t border-white/5 overflow-x-clip"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
-            {/* Upgraded Editorial Header */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-12">
               <Reveal>
                 <div className="inline-flex items-center gap-2.5 rounded-full bg-white/5 border border-white/10 px-3.5 py-1.5 mb-4">
@@ -1005,12 +1049,8 @@ export default function FTFitnessLanding() {
               </Reveal>
             </div>
 
-            {/* Zero-Gap Symmetrical Bento Grid with Spotlight Hover */}
             <div className="group/gallery grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 md:grid-flow-dense auto-rows-[230px] sm:auto-rows-[240px] lg:auto-rows-[255px] gap-4">
               {gallery.map((photo, idx) => {
-                // Guarantees a mathematically full 4-column bento with ZERO empty space for 6 photos!
-                // Row 1-2: [0][0][1][2] / [0][0][3][3]
-                // Row 3:   [4][4][5][5]
                 let spanClass = "";
                 if (gallery.length === 6) {
                   if (idx === 0)
@@ -1033,33 +1073,23 @@ export default function FTFitnessLanding() {
                   photo.size === "large";
 
                 return (
-                  <motion.button
+                  <button
                     key={photo.id}
                     type="button"
+                    data-cursor="view"
+                    suppressHydrationWarning
                     onClick={() => setLightboxIdx(idx)}
-                    initial={{ opacity: 0, y: 26, scale: 0.97 }}
-                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
-                    viewport={{ once: true, amount: 0.12 }}
-                    transition={{
-                      duration: 0.65,
-                      delay: idx * 0.055,
-                      ease: EASE,
-                    }}
                     className={`group/card relative rounded-[26px] overflow-hidden border border-white/10 hover:border-white/35 bg-[#121214] text-left cursor-pointer transition-all duration-500 md:group-hover/gallery:opacity-65 md:hover:!opacity-100 hover:shadow-[0_24px_60px_rgba(0,0,0,0.65)] ${spanClass}`}
                   >
-                    {/* Unified moody monochrome grade across bright & dark photos */}
                     <img
                       src={photo.src}
                       alt={`${photo.title} — ${config.name} Nagpur`}
                       loading="lazy"
                       className="w-full h-full object-cover grayscale contrast-[1.18] brightness-[0.78] group-hover/card:brightness-[0.98] group-hover/card:scale-[1.06] transition-all duration-700 ease-out"
                     />
-
-                    {/* Soft top & rich bottom scrim for guaranteed contrast */}
                     <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/88" />
                     <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent opacity-0 group-hover/card:opacity-100 transition-opacity duration-500" />
 
-                    {/* Top Floating Badges */}
                     <div className="absolute top-4 left-4 right-4 flex items-center justify-between">
                       <span className="rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-3 py-1 font-[family-name:var(--font-display)] text-[10px] font-bold tracking-[0.2em] text-zinc-200">
                         {String(idx + 1).padStart(2, "0")}
@@ -1069,7 +1099,6 @@ export default function FTFitnessLanding() {
                       </span>
                     </div>
 
-                    {/* Bottom Caption */}
                     <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 transition-transform duration-300 group-hover/card:-translate-y-0.5">
                       <h3
                         className={`font-[family-name:var(--font-display)] font-bold tracking-tight leading-tight text-white ${
@@ -1084,12 +1113,11 @@ export default function FTFitnessLanding() {
                         {photo.caption}
                       </p>
                     </div>
-                  </motion.button>
+                  </button>
                 );
               })}
             </div>
 
-            {/* Subtle Bottom Strip */}
             <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 border-t border-white/10 pt-5">
               <span>
                 Click any tile to inspect full-screen · Swipe or use arrow keys
@@ -1105,15 +1133,19 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-        {/* ==================== 6. PRICING WITH BILLING TOGGLE ==================== */}
+        {/* ==================== 6. IN-GYM PRICING WITH BILLING TOGGLE ==================== */}
         <section
           id="plans"
           className="bg-[#070707] py-24 sm:py-32 border-t border-white/5"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
-            <Reveal className="text-center max-w-2xl mx-auto mb-12">
+            <HeavyScrollBlock
+              yOffset={40}
+              scaleFrom={0.95}
+              className="text-center max-w-2xl mx-auto mb-12"
+            >
               <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-3">
-                Memberships
+                In-Gym Memberships · Nagpur
               </p>
               <h2 className="font-[family-name:var(--font-display)] text-4xl sm:text-6xl font-bold tracking-[-0.03em]">
                 Choose the Plan That{" "}
@@ -1122,6 +1154,8 @@ export default function FTFitnessLanding() {
 
               <div className="mt-8 inline-flex items-center gap-4">
                 <button
+                  type="button"
+                  suppressHydrationWarning
                   onClick={() => setBillingMode("monthly")}
                   className={`text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                     billingMode === "monthly" ? "text-white" : "text-zinc-500"
@@ -1130,6 +1164,8 @@ export default function FTFitnessLanding() {
                   Short-Term
                 </button>
                 <button
+                  type="button"
+                  suppressHydrationWarning
                   onClick={() =>
                     setBillingMode((m) =>
                       m === "monthly" ? "yearly" : "monthly"
@@ -1151,6 +1187,8 @@ export default function FTFitnessLanding() {
                   />
                 </button>
                 <button
+                  type="button"
+                  suppressHydrationWarning
                   onClick={() => setBillingMode("yearly")}
                   className={`text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                     billingMode === "yearly" ? "text-white" : "text-zinc-500"
@@ -1162,10 +1200,10 @@ export default function FTFitnessLanding() {
               <p className="text-xs text-zinc-400 mt-3">
                 Switch to Long-Term Value to save up to 44% per month.
               </p>
-            </Reveal>
+            </HeavyScrollBlock>
 
             <div className="grid md:grid-cols-3 gap-6 items-stretch">
-              {plans.map((plan, idx) => {
+              {plans.map((plan) => {
                 const shownPrice =
                   billingMode === "monthly"
                     ? plan.monthlyPrice
@@ -1173,11 +1211,14 @@ export default function FTFitnessLanding() {
                 const shownSub =
                   billingMode === "monthly" ? plan.monthlySub : plan.yearlySub;
                 return (
-                  <Reveal key={plan.id} delay={idx * 0.08}>
-                    <motion.div
-                      whileHover={{ y: -8 }}
-                      transition={{ duration: 0.3, ease: EASE }}
-                      className={`h-full rounded-[30px] p-8 flex flex-col justify-between border transition-all ${
+                  <HeavyScrollBlock
+                    key={plan.id}
+                    yOffset={52}
+                    scaleFrom={0.94}
+                    className="h-full"
+                  >
+                    <div
+                      className={`h-full rounded-[30px] p-8 flex flex-col justify-between border hover:-translate-y-2 transition-all duration-300 ${
                         plan.featured
                           ? "bg-white text-black border-white shadow-[0_24px_80px_rgba(255,255,255,0.12)]"
                           : "bg-[#121212] text-white border-white/12 hover:border-white/35"
@@ -1203,28 +1244,16 @@ export default function FTFitnessLanding() {
                           </span>
                         </div>
 
-                        <AnimatePresence mode="wait">
-                          <motion.div
-                            key={`${plan.id}-${billingMode}`}
-                            initial={{ opacity: 0, y: 8 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -8 }}
-                            transition={{ duration: 0.2 }}
-                          >
-                            <div className="font-[family-name:var(--font-display)] text-5xl font-bold tracking-tight">
-                              {shownPrice}
-                            </div>
-                            <p
-                              className={`text-xs mt-1.5 ${
-                                plan.featured
-                                  ? "text-zinc-600"
-                                  : "text-zinc-400"
-                              }`}
-                            >
-                              {shownSub}
-                            </p>
-                          </motion.div>
-                        </AnimatePresence>
+                        <div className="font-[family-name:var(--font-display)] text-5xl font-bold tracking-tight">
+                          {shownPrice}
+                        </div>
+                        <p
+                          className={`text-xs mt-1.5 ${
+                            plan.featured ? "text-zinc-600" : "text-zinc-400"
+                          }`}
+                        >
+                          {shownSub}
+                        </p>
 
                         <p
                           className={`text-sm mt-5 leading-relaxed ${
@@ -1289,18 +1318,47 @@ export default function FTFitnessLanding() {
                           <ArrowUpRight className="w-4 h-4" />
                         </span>
                       </a>
-                    </motion.div>
-                  </Reveal>
+                    </div>
+                  </HeavyScrollBlock>
                 );
               })}
             </div>
           </div>
         </section>
 
-        {/* ==================== 7. YOUR FITNESS JOURNEY (EXACT 7/5 + 5/7 BENTO WITH FLOATING 3D PROPS!) ==================== */}
+        {/* ==================== ONLINE TRAINING + CALCULATOR + SPONSOR ==================== */}
+        <OnlineTrainingSection
+          online={data.onlineTraining}
+          gymName={config.name}
+          trainerName={trainerName}
+          whatsappNumber={config.whatsappNumber}
+          onSelectOnlinePackage={(pkgName) => {
+            setTrainingType("Online Coaching");
+            setLeadBatch("Flexible (Online)");
+            setLeadCity("");
+            setLeadMsg(`Interested in Online Coaching: ${pkgName}`);
+          }}
+        />
+        <CalorieCalculatorSection
+          onSendStatsToCoach={(summary, calcGoal) => {
+            setLeadGoal(calcGoal);
+            setLeadMsg(summary);
+          }}
+        />
+        <SponsorSection
+          sponsor={data.sponsor}
+          gymName={config.name}
+          whatsappNumber={config.whatsappNumber}
+        />
+
+        {/* ==================== 7. YOUR FITNESS JOURNEY (7/5 + 5/7 BENTO) ==================== */}
         <section className="bg-[#0B0B0B] py-24 sm:py-32 border-t border-white/5 overflow-x-clip">
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
-            <Reveal className="text-center max-w-2xl mx-auto mb-16">
+            <HeavyScrollBlock
+              yOffset={40}
+              scaleFrom={0.95}
+              className="text-center max-w-2xl mx-auto mb-16"
+            >
               <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-3">
                 How It Works
               </p>
@@ -1311,23 +1369,23 @@ export default function FTFitnessLanding() {
               <p className="mt-4 text-sm sm:text-base text-zinc-400">
                 Simple steps from your first visit to real results.
               </p>
-            </Reveal>
+            </HeavyScrollBlock>
 
-            {/* ROW 1: Wide (7) + Narrow (5) with overlapping Floating Twin Dumbbells */}
             <div className="relative grid lg:grid-cols-12 gap-5 mb-5">
-              {/* Floating 3D Twin Dumbbells straddling seam between Card 1 & 2! */}
               <FloatingScrollProp
-                scrollYRange={[-30, 30]}
-                rotateRange={[-12, 10]}
+                scrollYRange={[-36, 34]}
+                rotateRange={[-12, 12]}
                 className="hidden lg:block absolute z-30 left-[58.3%] -translate-x-1/2 -top-10"
               >
                 <TwinDumbbells3D className="w-48 h-48" />
               </FloatingScrollProp>
 
-              {/* Card 01 (Wide 7 cols — Bright Silver Surface) */}
-              <Reveal className="lg:col-span-7">
+              <HeavyScrollBlock
+                yOffset={50}
+                scaleFrom={0.94}
+                className="lg:col-span-7"
+              >
                 <div className="relative h-full min-h-[260px] sm:min-h-[290px] rounded-[30px] bg-gradient-to-br from-[#F4F4F5] via-[#E4E4E7] to-[#A1A1AA] text-black p-8 sm:p-11 overflow-hidden border border-white/40 flex flex-col justify-between">
-                  {/* Subtle curved glass arc like screenshot */}
                   <div className="pointer-events-none absolute -right-24 -bottom-24 w-72 h-72 rounded-full bg-white/35" />
                   <div className="relative z-10 flex items-start justify-between gap-4">
                     <h3 className="font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.03] max-w-sm">
@@ -1339,10 +1397,13 @@ export default function FTFitnessLanding() {
                     {journeySteps[0]?.description}
                   </p>
                 </div>
-              </Reveal>
+              </HeavyScrollBlock>
 
-              {/* Card 02 (Narrow 5 cols — Frosted Graphite Surface) */}
-              <Reveal delay={0.08} className="lg:col-span-5">
+              <HeavyScrollBlock
+                yOffset={64}
+                scaleFrom={0.93}
+                className="lg:col-span-5"
+              >
                 <div className="relative h-full min-h-[260px] sm:min-h-[290px] rounded-[30px] bg-gradient-to-br from-[#27272A] via-[#1C1C1F] to-[#111113] text-white p-8 sm:p-11 overflow-hidden border border-white/15 flex flex-col justify-between">
                   <div className="pointer-events-none absolute -left-24 -bottom-24 w-64 h-64 rounded-full bg-white/[0.04]" />
                   <div className="relative z-10 flex items-start justify-between gap-4">
@@ -1355,22 +1416,23 @@ export default function FTFitnessLanding() {
                     {journeySteps[1]?.description}
                   </p>
                 </div>
-              </Reveal>
+              </HeavyScrollBlock>
             </div>
 
-            {/* ROW 2: Narrow (5) + Wide (7) with overlapping Floating Shaker Bottle & Owner Portrait! */}
             <div className="relative grid lg:grid-cols-12 gap-5">
-              {/* Floating 3D Shaker Bottle straddling bottom seam between Card 3 & 4! */}
               <FloatingScrollProp
-                scrollYRange={[26, -34]}
+                scrollYRange={[30, -38]}
                 rotateRange={[-8, 12]}
                 className="hidden lg:block absolute z-30 left-[41.6%] -translate-x-1/2 -bottom-16"
               >
                 <ShakerBottle3D className="w-36 h-48" />
               </FloatingScrollProp>
 
-              {/* Card 03 (Narrow 5 cols — Mid Slate Dark Surface) */}
-              <Reveal delay={0.04} className="lg:col-span-5">
+              <HeavyScrollBlock
+                yOffset={52}
+                scaleFrom={0.94}
+                className="lg:col-span-5"
+              >
                 <div className="relative h-full min-h-[260px] sm:min-h-[300px] rounded-[30px] bg-gradient-to-br from-[#3F3F46] via-[#27272A] to-[#18181B] text-white p-8 sm:p-11 overflow-hidden border border-white/15 flex flex-col justify-between">
                   <div className="pointer-events-none absolute -right-16 -top-16 w-60 h-60 rounded-full bg-white/[0.06]" />
                   <div className="relative z-10 flex items-start justify-between gap-4">
@@ -1383,16 +1445,18 @@ export default function FTFitnessLanding() {
                     {journeySteps[2]?.description}
                   </p>
                 </div>
-              </Reveal>
+              </HeavyScrollBlock>
 
-              {/* Card 04 (Wide 7 cols — Metallic Charcoal with Gym Owner Rising Up!) */}
-              <Reveal delay={0.1} className="lg:col-span-7">
+              <HeavyScrollBlock
+                yOffset={66}
+                scaleFrom={0.93}
+                className="lg:col-span-7"
+              >
                 <div className="relative h-full min-h-[280px] sm:min-h-[300px] rounded-[30px] bg-gradient-to-br from-[#1C1C20] via-[#121214] to-[#09090B] text-white p-8 sm:p-11 border border-white/15 flex flex-col justify-between overflow-visible">
                   <div className="pointer-events-none absolute inset-0 rounded-[30px] overflow-hidden">
                     <div className="absolute -right-20 -bottom-20 w-80 h-80 rounded-full bg-white/[0.05] blur-2xl" />
                   </div>
 
-                  {/* Gym owner portrait rising cleanly out of top-right corner like screenshot! */}
                   <div className="hidden sm:block absolute bottom-0 right-4 md:right-7 w-44 md:w-56 h-[112%] pointer-events-none z-20 overflow-hidden rounded-b-[28px]">
                     <img
                       src={ownerPhoto}
@@ -1412,19 +1476,18 @@ export default function FTFitnessLanding() {
                     {journeySteps[3]?.description}
                   </p>
                 </div>
-              </Reveal>
+              </HeavyScrollBlock>
             </div>
           </div>
         </section>
 
-        {/* ==================== 8. SPLIT FAQ ACCORDION (GYM OWNER + PARALLAX!) ==================== */}
+        {/* ==================== 8. SPLIT FAQ ACCORDION (GYM OWNER) ==================== */}
         <section
           ref={faqRef}
           id="faq"
           className="bg-[#070707] py-24 sm:py-32 border-t border-white/5 overflow-x-clip"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-12 items-start">
-            {/* Gym Owner Portrait with Scroll Parallax & Seamless Dark Studio Blend */}
             <div className="lg:col-span-5 lg:sticky lg:top-28">
               <motion.div
                 style={{ y: ownerY }}
@@ -1436,7 +1499,6 @@ export default function FTFitnessLanding() {
                   loading="lazy"
                   className="w-full h-full object-cover object-top grayscale contrast-125 brightness-95"
                 />
-                {/* Seamless edge vignette blending into dark theme */}
                 <div className="absolute inset-0 bg-gradient-to-t from-[#070707] via-transparent to-transparent" />
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#070707]/60" />
                 <div className="absolute bottom-6 left-6 right-6">
@@ -1450,9 +1512,8 @@ export default function FTFitnessLanding() {
               </motion.div>
             </div>
 
-            {/* Right Accordion Column */}
             <div className="lg:col-span-7">
-              <Reveal>
+              <HeavyScrollBlock yOffset={36} scaleFrom={0.96}>
                 <h2 className="font-[family-name:var(--font-display)] text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-0.03em]">
                   Questions?
                   <span className="block text-silver-gradient">
@@ -1461,63 +1522,57 @@ export default function FTFitnessLanding() {
                 </h2>
                 <p className="text-sm text-zinc-400 mt-4 mb-9 max-w-lg">
                   Everything you want to know before stepping onto the floor at
-                  FT Fitness, Borgaon Road, Nagpur.
+                  FT Fitness, Borgaon Road, Nagpur — or joining online.
                 </p>
-              </Reveal>
+              </HeavyScrollBlock>
 
               <div className="space-y-3.5">
-                {faqs.map((faq, idx) => {
+                {faqs.map((faq) => {
                   const isOpen = openFaq === faq.id;
                   return (
-                    <Reveal key={faq.id} delay={idx * 0.04}>
-                      <motion.div
-                        layout
-                        className={`rounded-[22px] border transition-colors overflow-hidden ${
-                          isOpen
-                            ? "bg-[#161618] border-white/25"
-                            : "bg-[#111113] border-white/10 hover:border-white/20"
-                        }`}
+                    <div
+                      key={faq.id}
+                      className={`rounded-[22px] border transition-colors overflow-hidden ${
+                        isOpen
+                          ? "bg-[#161618] border-white/25"
+                          : "bg-[#111113] border-white/10 hover:border-white/20"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        suppressHydrationWarning
+                        onClick={() => setOpenFaq(isOpen ? "" : faq.id)}
+                        className="w-full px-6 py-5 text-left flex items-center justify-between gap-4 cursor-pointer"
                       >
-                        <button
-                          onClick={() => setOpenFaq(isOpen ? "" : faq.id)}
-                          className="w-full px-6 py-5 text-left flex items-center justify-between gap-4 cursor-pointer"
+                        <span className="font-[family-name:var(--font-display)] font-semibold text-base sm:text-lg text-white">
+                          {faq.question}
+                        </span>
+                        <span
+                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all duration-300 ${
+                            isOpen
+                              ? "rotate-180 bg-white text-black"
+                              : "bg-white/10 text-white"
+                          }`}
                         >
-                          <span className="font-[family-name:var(--font-display)] font-semibold text-base sm:text-lg text-white">
-                            {faq.question}
-                          </span>
-                          <motion.span
-                            animate={{ rotate: isOpen ? 180 : 0 }}
-                            transition={{
-                              type: "spring",
-                              stiffness: 320,
-                              damping: 26,
-                            }}
-                            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                              isOpen
-                                ? "bg-white text-black"
-                                : "bg-white/10 text-white"
-                            }`}
+                          <ChevronDown className="w-4 h-4" />
+                        </span>
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {isOpen && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: "auto", opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: EASE }}
+                            className="overflow-hidden"
                           >
-                            <ChevronDown className="w-4 h-4" />
-                          </motion.span>
-                        </button>
-                        <AnimatePresence initial={false}>
-                          {isOpen && (
-                            <motion.div
-                              initial={{ height: 0, opacity: 0 }}
-                              animate={{ height: "auto", opacity: 1 }}
-                              exit={{ height: 0, opacity: 0 }}
-                              transition={{ duration: 0.34, ease: EASE }}
-                              className="overflow-hidden"
-                            >
-                              <p className="px-6 pb-6 text-sm text-zinc-300 leading-relaxed border-t border-white/10 pt-4">
-                                {faq.answer}
-                              </p>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </motion.div>
-                    </Reveal>
+                            <p className="px-6 pb-6 text-sm text-zinc-300 leading-relaxed border-t border-white/10 pt-4">
+                              {faq.answer}
+                            </p>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   );
                 })}
               </div>
@@ -1525,13 +1580,17 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-        {/* ==================== 9. VIDEO REELS + INFINITE REVIEWS MARQUEE ==================== */}
+        {/* ==================== 9. VIDEO REELS + WATERMARK REVIEWS MARQUEE ==================== */}
         <section
           id="reviews"
           className="bg-[#0B0B0B] py-24 sm:py-32 border-t border-white/5 overflow-x-clip"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8">
-            <Reveal className="text-center max-w-2xl mx-auto mb-14">
+            <HeavyScrollBlock
+              yOffset={40}
+              scaleFrom={0.95}
+              className="text-center max-w-2xl mx-auto mb-14"
+            >
               <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-3">
                 Testimonials &amp; Reels
               </p>
@@ -1539,12 +1598,14 @@ export default function FTFitnessLanding() {
                 What Our{" "}
                 <span className="text-silver-gradient">Members Say.</span>
               </h2>
-            </Reveal>
+            </HeavyScrollBlock>
 
             <div className="grid sm:grid-cols-3 gap-5 max-w-5xl mx-auto mb-20">
               {videoReels.map((reel) => (
                 <button
                   key={reel.id}
+                  type="button"
+                  suppressHydrationWarning
                   onClick={() =>
                     setActiveReel({
                       title: reel.title,
@@ -1579,12 +1640,22 @@ export default function FTFitnessLanding() {
             </div>
           </div>
 
-          <div className="relative py-6">
-            <div className="animate-marquee-slow gap-5 px-3">
+          {/* Infinite Horizontal Marquee over Giant Faint Watermark */}
+          <div className="relative py-10">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 flex items-center justify-center overflow-hidden"
+            >
+              <p className="font-[family-name:var(--font-display)] font-bold tracking-[-0.05em] leading-[0.86] text-[clamp(3.6rem,13vw,12rem)] text-white/[0.035] text-center whitespace-nowrap">
+                What Our Clients Say
+              </p>
+            </div>
+
+            <div className="relative z-10 animate-marquee-slow gap-5 px-3">
               {[...reviews, ...reviews].map((rev, i) => (
                 <div
                   key={`${rev.id}-${i}`}
-                  className="w-[300px] sm:w-[350px] shrink-0 rounded-[24px] bg-[#141414] border border-white/12 p-6 flex flex-col justify-between"
+                  className="w-[300px] sm:w-[350px] shrink-0 rounded-[24px] bg-[#141414]/95 backdrop-blur-md border border-white/12 p-6 flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-4">
@@ -1647,14 +1718,14 @@ export default function FTFitnessLanding() {
           </div>
         </section>
 
-        {/* ==================== 10. FREE TRIAL FORM → ADMIN LEADS ==================== */}
+        {/* ==================== 10. IN-GYM & ONLINE BOOKING FORM ==================== */}
         <section
           id="trial"
           className="bg-[#070707] py-24 sm:py-32 border-t border-white/5"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-5">
-              <Reveal>
+              <HeavyScrollBlock yOffset={36} scaleFrom={0.96}>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-zinc-500 mb-3">
                   More Than Workouts
                 </p>
@@ -1663,25 +1734,25 @@ export default function FTFitnessLanding() {
                   <span className="text-silver-gradient">Transformation.</span>
                 </h2>
                 <p className="text-sm text-zinc-400 mt-4 leading-relaxed">
-                  Book your complimentary trial session at FT Fitness, Borgaon
-                  Road, Nagpur. Your inquiry saves directly into the Owner Admin
-                  Leads Inbox and connects straight to WhatsApp.
+                  Book a complimentary in-gym trial at Borgaon Road, Nagpur — or
+                  schedule your free 15-min Online Coaching video assessment
+                  from anywhere.
                 </p>
                 <div className="mt-7 space-y-2.5 text-sm text-zinc-300">
                   <div className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-white" />
-                    Zero pressure, free floor tour &amp; trial workout
+                    Zero pressure, free floor tour or video assessment
                   </div>
                   <div className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-white" />
-                    Morning &amp; evening slots available
+                    Morning, evening &amp; flexible online slots
                   </div>
                   <div className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-white" />
-                    Beginner, calisthenics &amp; women-friendly
+                    Saves directly into Owner Admin Leads Inbox
                   </div>
                 </div>
-              </Reveal>
+              </HeavyScrollBlock>
             </div>
 
             <div className="lg:col-span-7">
@@ -1695,17 +1766,25 @@ export default function FTFitnessLanding() {
                       Booked, {leadName}!
                     </h3>
                     <p className="text-sm text-zinc-400 mt-2">
-                      Saved to{" "}
+                      Saved as{" "}
+                      <strong className="text-white">{trainingType}</strong>{" "}
+                      inside{" "}
                       <Link href="/admin" className="underline text-white">
                         Admin Leads Inbox
                       </Link>
-                      . Tap below to confirm instantly on WhatsApp.
+                      . Tap below to confirm on WhatsApp.
                     </p>
                     <div className="mt-7 flex flex-wrap justify-center gap-3">
                       <a
                         href={createWhatsAppLink(
                           config.whatsappNumber,
-                          `Hi ${config.name}! I'm ${leadName} (${leadPhone}) — booked a ${leadBatch} Free Trial for ${leadGoal}.`
+                          `Hi ${config.name}! I'm ${leadName} (${leadPhone}) from ${
+                            trainingType === "Online Coaching"
+                              ? leadCity || "Online"
+                              : "Nagpur"
+                          } — booked ${trainingType} (${leadBatch}) for ${leadGoal}.${
+                            leadMsg ? ` Note: ${leadMsg}` : ""
+                          }`
                         )}
                         target="_blank"
                         rel="noreferrer"
@@ -1715,6 +1794,8 @@ export default function FTFitnessLanding() {
                         Confirm on WhatsApp
                       </a>
                       <button
+                        type="button"
+                        suppressHydrationWarning
                         onClick={() => {
                           setLeadDone(false);
                           setLeadName("");
@@ -1729,9 +1810,37 @@ export default function FTFitnessLanding() {
                   </div>
                 ) : (
                   <form onSubmit={handleTrialSubmit} className="space-y-4">
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["In-Gym", "Online Coaching"] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          suppressHydrationWarning
+                          onClick={() => {
+                            setTrainingType(mode);
+                            if (mode === "Online Coaching") {
+                              setLeadBatch("Flexible (Online)");
+                              if (leadCity === "Nagpur") setLeadCity("");
+                            } else {
+                              setLeadBatch("Evening");
+                              setLeadCity("Nagpur");
+                            }
+                          }}
+                          className={`rounded-2xl py-3 text-xs font-bold uppercase tracking-[0.14em] border transition-colors cursor-pointer ${
+                            trainingType === mode
+                              ? "bg-white text-black border-white"
+                              : "bg-[#0A0A0A] text-zinc-400 border-white/15"
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+
                     <div className="grid sm:grid-cols-2 gap-4">
                       <input
                         required
+                        suppressHydrationWarning
                         value={leadName}
                         onChange={(e) => setLeadName(e.target.value)}
                         placeholder="Full Name *"
@@ -1739,6 +1848,7 @@ export default function FTFitnessLanding() {
                       />
                       <input
                         required
+                        suppressHydrationWarning
                         type="tel"
                         value={leadPhone}
                         onChange={(e) => setLeadPhone(e.target.value)}
@@ -1746,8 +1856,20 @@ export default function FTFitnessLanding() {
                         className="w-full rounded-2xl bg-[#0A0A0A] border border-white/15 px-4 py-3.5 text-sm outline-none focus:border-white"
                       />
                     </div>
+
+                    {trainingType === "Online Coaching" && (
+                      <input
+                        suppressHydrationWarning
+                        value={leadCity}
+                        onChange={(e) => setLeadCity(e.target.value)}
+                        placeholder="Your City / Country (e.g. Pune, Mumbai, Dubai)"
+                        className="w-full rounded-2xl bg-[#0A0A0A] border border-white/15 px-4 py-3.5 text-sm outline-none focus:border-white"
+                      />
+                    )}
+
                     <div className="grid sm:grid-cols-2 gap-4">
                       <select
+                        suppressHydrationWarning
                         value={leadGoal}
                         onChange={(e) => setLeadGoal(e.target.value)}
                         className="w-full rounded-2xl bg-[#0A0A0A] border border-white/15 px-4 py-3.5 text-sm outline-none focus:border-white"
@@ -1759,36 +1881,49 @@ export default function FTFitnessLanding() {
                         <option>Women&apos;s Fitness</option>
                         <option>Personal Training</option>
                       </select>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(["Morning", "Evening"] as const).map((b) => (
-                          <button
-                            type="button"
-                            key={b}
-                            onClick={() => setLeadBatch(b)}
-                            className={`rounded-2xl py-3 text-xs font-bold uppercase tracking-[0.14em] border transition-colors cursor-pointer ${
-                              leadBatch === b
-                                ? "bg-white text-black border-white"
-                                : "bg-[#0A0A0A] text-zinc-400 border-white/15"
-                            }`}
-                          >
-                            {b}
-                          </button>
-                        ))}
-                      </div>
+
+                      {trainingType === "In-Gym" ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          {(["Morning", "Evening"] as const).map((b) => (
+                            <button
+                              type="button"
+                              suppressHydrationWarning
+                              key={b}
+                              onClick={() => setLeadBatch(b)}
+                              className={`rounded-2xl py-3 text-xs font-bold uppercase tracking-[0.14em] border transition-colors cursor-pointer ${
+                                leadBatch === b
+                                  ? "bg-white text-black border-white"
+                                  : "bg-[#0A0A0A] text-zinc-400 border-white/15"
+                              }`}
+                            >
+                              {b}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl bg-[#0A0A0A] border border-white/15 px-4 py-3.5 text-xs text-zinc-300 flex items-center justify-center uppercase tracking-[0.14em]">
+                          Free 15-Min Video Call
+                        </div>
+                      )}
                     </div>
+
                     <textarea
                       rows={2}
+                      suppressHydrationWarning
                       value={leadMsg}
                       onChange={(e) => setLeadMsg(e.target.value)}
-                      placeholder="Any question about fees, timings, or personal training?"
+                      placeholder="Any question about fees, timings, or online coaching?"
                       className="w-full rounded-2xl bg-[#0A0A0A] border border-white/15 px-4 py-3 text-sm outline-none focus:border-white resize-none"
                     />
                     <button
                       type="submit"
+                      suppressHydrationWarning
                       className="w-full rounded-full bg-white text-black py-3.5 text-xs font-bold uppercase tracking-[0.18em] hover:bg-zinc-200 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Send className="w-4 h-4" />
-                      Reserve My Free Trial
+                      {trainingType === "Online Coaching"
+                        ? "Book Online Video Assessment"
+                        : "Reserve My Free Trial"}
                     </button>
                   </form>
                 )}
@@ -1819,6 +1954,7 @@ export default function FTFitnessLanding() {
                 className="flex flex-col sm:flex-row gap-2.5"
               >
                 <input
+                  suppressHydrationWarning
                   value={subValue}
                   onChange={(e) => setSubValue(e.target.value)}
                   placeholder="Enter email or WhatsApp number"
@@ -1826,6 +1962,7 @@ export default function FTFitnessLanding() {
                 />
                 <button
                   type="submit"
+                  suppressHydrationWarning
                   className="rounded-full bg-white text-black pl-5 pr-2 py-2 text-xs font-bold uppercase tracking-[0.14em] inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-zinc-200"
                 >
                   Subscribe
@@ -1934,13 +2071,14 @@ export default function FTFitnessLanding() {
             <p>
               © 2026 {config.name} · {config.shortLocation}. All rights reserved.
             </p>
-            <p>Unisex Strength · Calisthenics · Personal Coaching</p>
+            <p>
+              In-Gym &amp; Online Coaching · Sponsored by {data.sponsor.name}
+            </p>
           </div>
         </div>
       </footer>
 
-      {/* LIGHTBOX */}
-      {/* UPGRADED SWIPEABLE LIGHTBOX WITH THUMBNAIL STRIP */}
+      {/* SWIPEABLE LIGHTBOX */}
       <AnimatePresence>
         {lightboxIdx !== null && gallery[lightboxIdx] && (
           <motion.div
@@ -1951,7 +2089,6 @@ export default function FTFitnessLanding() {
             onClick={() => setLightboxIdx(null)}
             className="fixed inset-0 z-[90] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-between p-4 sm:p-8"
           >
-            {/* Top Bar */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-5xl flex items-center justify-between text-white"
@@ -1975,7 +2112,6 @@ export default function FTFitnessLanding() {
               </button>
             </div>
 
-            {/* Center Swipeable Photo */}
             <div className="relative w-full max-w-5xl flex-1 flex items-center justify-center my-4">
               <button
                 type="button"
@@ -1991,7 +2127,7 @@ export default function FTFitnessLanding() {
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={lightboxIdx}
                   initial={{ opacity: 0, scale: 0.96, x: 24 }}
@@ -2042,7 +2178,6 @@ export default function FTFitnessLanding() {
               </button>
             </div>
 
-            {/* Bottom Thumbnail Filmstrip */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="flex items-center gap-2.5 overflow-x-auto max-w-full py-1 px-2"
@@ -2086,6 +2221,7 @@ export default function FTFitnessLanding() {
               className="relative max-w-sm w-full rounded-[28px] overflow-hidden border border-white/20 bg-[#111111]"
             >
               <button
+                type="button"
                 onClick={() => setActiveReel(null)}
                 className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-black/80 text-white flex items-center justify-center cursor-pointer"
               >
@@ -2116,13 +2252,10 @@ export default function FTFitnessLanding() {
       </AnimatePresence>
 
       {/* FLOATING WHATSAPP */}
-      <motion.a
-        initial={{ opacity: 0, scale: 0.6 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ delay: 1.1, type: "spring" }}
+      <a
         href={createWhatsAppLink(
           config.whatsappNumber,
-          `Hi ${config.name}! I visited your website and want details about memberships and a free trial.`
+          `Hi ${config.name}! I visited your website and want details about memberships and online coaching.`
         )}
         target="_blank"
         rel="noreferrer"
@@ -2137,7 +2270,7 @@ export default function FTFitnessLanding() {
         <span className="hidden sm:inline text-[11px] font-bold uppercase tracking-[0.16em]">
           WhatsApp
         </span>
-      </motion.a>
+      </a>
     </div>
   );
 }
